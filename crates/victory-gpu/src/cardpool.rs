@@ -211,12 +211,17 @@ const REPORT_URL: &str = "https://github.com/deynesdev/Protonida-NEXT/issues/new
 /// player is told once, in a message box on a thread of its own (the game
 /// goes on without card pools), with what failed and a way to report it:
 /// the resizable BAR placement is new and may be unstable on other cards
-/// and drivers. `VICTORY_CARD_POOLS_POPUP=0`: the log only.
+/// and drivers. `VICTORY_CARD_POOLS_POPUP=0`: the log only (the default under Wine; `=1` shows it there too).
 pub fn report_if_unmade(size: u64) {
     use std::sync::atomic::AtomicBool;
     static SHOWN: AtomicBool = AtomicBool::new(false);
     let made = POOL.lock().unwrap_or_else(|e| e.into_inner()).is_some();
-    let popup = std::env::var_os("VICTORY_CARD_POOLS_POPUP").is_none_or(|v| v != "0");
+    // Under Wine the pools cannot be made (the card's memory maps above the title's window), so the box would
+    // appear on every start and its report form could not help: the log only, unless asked for with `=1`.
+    let popup = match std::env::var_os("VICTORY_CARD_POOLS_POPUP") {
+        Some(v) => v != "0",
+        None => !on_wine(),
+    };
     if !should_report(asked().map(|a| a.0), size, made, popup, SHOWN.load(Relaxed)) || SHOWN.swap(true, Relaxed) {
         return;
     }
@@ -240,6 +245,16 @@ pub fn report_if_unmade(size: u64) {
             let _ = std::process::Command::new("cmd").args(["/c", "start", "", REPORT_URL]).spawn();
         }
     });
+}
+
+/// Whether we run under Wine (its ntdll exports `wine_get_version`).
+fn on_wine() -> bool {
+    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
+    // SAFETY: plain lookups in ntdll, which is always loaded.
+    unsafe {
+        let ntdll = GetModuleHandleA(c"ntdll.dll".as_ptr().cast());
+        !ntdll.is_null() && GetProcAddress(ntdll, c"wine_get_version".as_ptr().cast()).is_some()
+    }
 }
 
 /// The message box's caption.
