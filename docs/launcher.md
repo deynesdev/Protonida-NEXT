@@ -57,8 +57,8 @@ with "Desktop development with C++", then in PowerShell (put this
 repository's address in the first line):
 
 ```powershell
-git clone <this repository's URL> VIctory-SandBar
-cd VIctory-SandBar
+git clone <this repository's URL> Protonida-NEXT
+cd Protonida-NEXT
 cargo build --release --locked -p victory
 .\target\release\victory.exe play 'D:\Games\MyDump\game_scarlett_master.exe'
 ```
@@ -148,8 +148,8 @@ and later have this feature. GeForce GTX 10 series cards lack it even with the
 Agility SDK installed.
 
 ```powershell
-git clone <this repository's URL> VIctory-SandBar
-cd VIctory-SandBar
+git clone <this repository's URL> Protonida-NEXT
+cd Protonida-NEXT
 copy victory.example.toml victory.toml      # then set game_dir to your dump's folder, outside this one
 .\Get-NVIDIA-DLSS.cmd                        # once: NVIDIA's DLSS and frame generation files, about 70 MB
 .\Get-D3D12.cmd                              # once, Windows 10 only: Microsoft's newer Direct3D 12 runtime, about 22 MB

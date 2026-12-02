@@ -204,7 +204,7 @@ fn gives_up_before_trying(offered: Option<bool>) -> bool {
 }
 
 /// The issue form for memory-model problems, with a title filled in.
-const REPORT_URL: &str = "https://github.com/SandBar-developer/VIctory-SandBar/issues/new?template=0-memory.yml&title=%5Bmemory%5D%20Card%20pools%20(resizable%20BAR)%20not%20made";
+const REPORT_URL: &str = "https://github.com/deynesdev/Protonida-NEXT/issues/new?template=0-memory.yml&title=%5Bmemory%5D%20Card%20pools%20(resizable%20BAR)%20not%20made";
 
 /// The title's reservation of `size` bytes is made: if it is the one card
 /// pools were asked for and they were not made (every try failed), the
@@ -243,7 +243,7 @@ pub fn report_if_unmade(size: u64) {
 }
 
 /// The message box's caption.
-const REPORT_CAPTION: &str = "VIctory-SandBar: card pools not made";
+const REPORT_CAPTION: &str = "Protonida-NEXT: card pools not made";
 
 /// Whether the player is told card pools were not made: card pools were asked
 /// for a reservation of `asked` bytes, the title's reservation of `size` bytes
@@ -256,7 +256,7 @@ fn should_report(asked: Option<u64>, size: u64, made: bool, popup: bool, shown: 
 /// to attach (`log`), and how to report it.
 fn report_text(why: &str, gpu: &str, log: &str) -> String {
     format!(
-        "VIctory-SandBar could not put the game's write-combined memory in the graphics card's memory \
+        "Protonida-NEXT could not put the game's write-combined memory in the graphics card's memory \
          through resizable BAR (card pools).\n\n\
          What failed: {why}\n\
          Graphics card: {gpu}\n\n\
@@ -1262,7 +1262,7 @@ mod report_tests {
 
     #[test]
     fn the_report_goes_to_sandbars_memory_form() {
-        assert!(REPORT_URL.starts_with("https://github.com/SandBar-developer/VIctory-SandBar/issues/new?"));
+        assert!(REPORT_URL.starts_with("https://github.com/deynesdev/Protonida-NEXT/issues/new?"));
         assert!(REPORT_URL.contains("template=0-memory.yml"));
         // a URL a browser takes as it is: no spaces or raw brackets
         assert!(!REPORT_URL.contains(' ') && !REPORT_URL.contains('[') && !REPORT_URL.contains(']'));

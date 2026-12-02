@@ -1,6 +1,6 @@
 # Memory: one console memory on a PC with two
 
-This page explains how VIctory-SandBar places the title's memory on a PC with
+This page explains how Protonida-NEXT places the title's memory on a PC with
 an NVIDIA card, why, and what it measured. It is written for players who want
 to know what the defaults do and for contributors who want to compare or port
 the work.

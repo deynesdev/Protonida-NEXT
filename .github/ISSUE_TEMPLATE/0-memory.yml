@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        VIctory-SandBar's own work is only its memory model ([docs/memory.md](../blob/main/docs/memory.md)). This form is for a problem that **goes away when one of its switches is off**: turn them off one at a time, as [docs/memory.md](../blob/main/docs/memory.md#defaults-and-turning-one-off) shows, and say which one made the difference.
+        Protonida-NEXT's own work is only its memory model ([docs/memory.md](../blob/main/docs/memory.md)). This form is for a problem that **goes away when one of its switches is off**: turn them off one at a time, as [docs/memory.md](../blob/main/docs/memory.md#defaults-and-turning-one-off) shows, and say which one made the difference.
         If the problem stays with all of them off, report it with the form that fits it instead (crash, graphics, performance).
         Search the [open and closed issues](../issues?q=is%3Aissue) here first; if yours is there, add your logs to it instead.
   - type: textarea
@@ -43,7 +43,7 @@ body:
     id: release
     attributes:
       label: Commit
-      description: The VIctory-SandBar commit you built (`git rev-parse --short HEAD`), or F3's BUILD line.
+      description: The Protonida-NEXT commit you built (`git rev-parse --short HEAD`), or F3's BUILD line.
     validations:
       required: true
   - type: textarea
