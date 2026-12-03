@@ -40,11 +40,10 @@
 //!   The title writes before it submits (the console's rule, measured: ~2%
 //!   of the ranges a submission reads are written while it runs, rings and
 //!   streaming), so once per submission is enough.
-//! - A texture there is detiled on the card from the mirror, as one in the
-//!   card's memory is (`crate::texture`'s `Staging::card`): it is detiled
-//!   again when a notice came for its blocks since (`crate::cardpool`'s
-//!   `card_generation`, which counts the arena's notices with the mirror
-//!   on). The count goes up when a notice comes (after its bytes are marked
+//! - A texture there is detiled on the card from the mirror
+//!   (`crate::texture`'s `Staging::card`): it is detiled again when a notice
+//!   came for its blocks since ([`card_generation`], which counts the arena's
+//!   notices with the mirror on). The count goes up when a notice comes (after its bytes are marked
 //!   to be sent), so a texture the submission's steps look at is detiled in
 //!   that submission, behind the copies; and again for what a submission
 //!   sends (`crate::host`'s `arena_uploads`), so one that looked between the
@@ -627,7 +626,7 @@ impl Made {
                 let mut buffer: Option<ID3D12Resource> = None;
                 // SAFETY: a valid description; the out pointer is ours.
                 let made = unsafe {
-                    host.device.CreateReservedResource(&crate::cardpool::buffer_desc(bytes), D3D12_RESOURCE_STATE_COMMON, None, &mut buffer)
+                    host.device.CreateReservedResource(&crate::host::buffer_desc(bytes), D3D12_RESOURCE_STATE_COMMON, None, &mut buffer)
                 };
                 let buffer = match (made, buffer) {
                     (Ok(()), Some(buffer)) => buffer,
@@ -725,7 +724,7 @@ fn commit(made: &Made, at: usize, len: usize) -> Result<ID3D12Heap, Refused> {
             };
             // The mirror is the card's only copy of what it holds: as any
             // memory the card reads, not first to go nor last.
-            crate::cardpool::set_priority(&host.device, &heap, D3D12_RESIDENCY_PRIORITY_NORMAL);
+            crate::host::set_priority(&host.device, &heap, D3D12_RESIDENCY_PRIORITY_NORMAL);
             heaps.heaps.push(heap);
             heaps.used = 0;
         }
@@ -869,10 +868,49 @@ fn map_region(device: &ID3D12Device, queue: &ID3D12CommandQueue, made: &Made, mu
     }
 }
 
-/// Whether `[at, at + len)` touches the arena with the mirror on (for the
-/// count of notices textures go by, `crate::cardpool`'s `card_written`).
+/// Whether `[at, at + len)` touches the arena or pool with the mirror on (for
+/// the count of notices textures go by, [`card_written`]).
 pub(crate) fn counts(at: u64, len: u64) -> bool {
     on() && super::part(at as usize, len as usize).is_some() || in_pool(at as usize)
+}
+
+/// The 64 KiB blocks [`card_written`] counts `[at, at + len)` in (an empty
+/// range: its first byte's).
+fn card_blocks(at: u64, len: u64) -> std::ops::Range<u64> {
+    const BLOCK: u64 = 64 << 10;
+    at / BLOCK..(at + len.max(1)).div_ceil(BLOCK)
+}
+
+/// Writes into title memory in the arena mirrored on the card, as told
+/// (`crate::arena`'s `wrote`, which every channel we see reaches: DirectStorage,
+/// file reads, remaps, Bink frames, our own copies and landings; and the card's
+/// own writes once a flight is done, `Shadow::copy_back_done`): a count per
+/// 64 KiB block, the latest notice's. A texture detiled on the card from the
+/// mirror is detiled again when its blocks' count is past the one it last saw
+/// ([`card_generation`]).
+static CARD_WRITES: Mutex<Option<std::collections::HashMap<u64, u64>>> = Mutex::new(None);
+static CARD_NOTICES: AtomicU64 = AtomicU64::new(0);
+
+/// `[at, at + len)` of title memory was written: if it lies in the arena
+/// mirrored on the card (whose textures are detiled on the card), its blocks'
+/// count goes up.
+pub(crate) fn card_written(at: u64, len: u64) {
+    if len == 0 || !counts(at, len) {
+        return;
+    }
+    let n = CARD_NOTICES.fetch_add(1, Relaxed) + 1;
+    let mut writes = CARD_WRITES.lock().unwrap_or_else(|e| e.into_inner());
+    let writes = writes.get_or_insert_with(std::collections::HashMap::new);
+    for b in card_blocks(at, len) {
+        writes.insert(b, n);
+    }
+}
+
+/// The latest write notice's count over `[at, at + len)` (0: none since the
+/// start); [`card_written`].
+pub(crate) fn card_generation(at: u64, len: u64) -> u64 {
+    let writes = CARD_WRITES.lock().unwrap_or_else(|e| e.into_inner());
+    writes.as_ref().map_or(0, |w| card_blocks(at, len).filter_map(|b| w.get(&b)).copied().max().unwrap_or(0))
 }
 
 /// Title memory `[start, start + len)` over the mirror, if it lies in the
@@ -1320,7 +1358,7 @@ pub(crate) fn due(blocks: &[usize]) {
         if let Some(made) = made {
             mark(made, block * BLOCK, BLOCK);
         }
-        crate::cardpool::card_written((block * BLOCK) as u64, BLOCK as u64);
+        card_written((block * BLOCK) as u64, BLOCK as u64);
     }
     if !stats_on() {
         return;
@@ -1504,7 +1542,7 @@ fn in_air_of(backs: &[Back]) -> BTreeMap<usize, usize> {
 
 /// The submission being prepared declares its shaders write `ranges` (title
 /// address, end) of the pool's mirror: the textures detiled from the mirror
-/// over them see a new notice now (`crate::cardpool::card_written`), so a
+/// over them see a new notice now ([`card_written`]), so a
 /// later submission's refresh detiles them again, behind these writes on the
 /// queue. (Before, only the landing told, and without the copy-back nothing
 /// did: mirrored textures kept what they had, and flickered.)
@@ -1517,7 +1555,7 @@ pub(crate) fn shaders_will_write(ranges: &[(usize, usize)]) {
         insert(&mut set, a, b);
     }
     for (a, b) in set {
-        crate::cardpool::card_written(a as u64, (b - a) as u64);
+        card_written(a as u64, (b - a) as u64);
     }
 }
 
@@ -1763,7 +1801,7 @@ fn tell_landed(pages: std::collections::BTreeSet<usize>) {
     if !spans.is_empty() {
         crate::descriptor::host::remapped_ranges(spans.iter().copied());
         for &(at, len) in &spans {
-            crate::cardpool::card_written(at as u64, len as u64);
+            card_written(at as u64, len as u64);
         }
     }
 }
@@ -3052,7 +3090,6 @@ pub(crate) fn sent(ranges: u64, bytes: u64, us: u64) {
 
 /// The frame line.
 pub(crate) fn line(frames: f64) {
-    crate::cardpool::census();
     if !asked() && !pool_on() {
         return;
     }

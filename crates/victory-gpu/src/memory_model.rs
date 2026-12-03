@@ -14,8 +14,6 @@
 //!
 //! | region | way |
 //! |---|---|
-//! | the write-combined part of the 185 MiB reservation | in the card's memory, the title's bytes in place (`VICTORY_CARD_POOLS`) |
-//! | constant buffers there | copied by the card into a ring of ours (`VICTORY_CARD_FILLS`) |
 //! | the 16 GiB arena | not watched, refreshed as its writers tell (`VICTORY_ARENA_UPLOAD`) |
 //! | cached GPU memory the title reads back | the card writes it in place (`VICTORY_LAND_IN_PLACE=2`) |
 //! | the rest | as always |
@@ -27,9 +25,7 @@
 //! the card's memory (the title reads it: its streaming thread ran 6x longer).
 
 /// The defaults `optimistic` gives, in order.
-const OPTIMISTIC: [(&str, &str, &str); 4] = [
-    ("VICTORY_CARD_POOLS", "185:38:47", "the write-combined part of the 185 MiB reservation in the card's memory, in place"),
-    ("VICTORY_CARD_FILLS", "1", "constant buffers in the card's memory copied by the card"),
+const OPTIMISTIC: [(&str, &str, &str); 2] = [
     ("VICTORY_ARENA_UPLOAD", "1", "the arena refreshed as its writers tell, not watched"),
     ("VICTORY_LAND_IN_PLACE", "2", "cached GPU memory the title reads back written by the card in place"),
 ];

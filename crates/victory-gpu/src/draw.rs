@@ -1785,10 +1785,6 @@ fn root_view_len(list: &HostList, address: u64, srv: bool) -> Option<(u64, Optio
     if let Some((_, gpu)) = list.place_constant(address as usize, len as usize) {
         return Some((gpu, None));
     }
-    // (`VICTORY_CARD_FILLS=1`: copied by the card, as a table's constant view.)
-    if let Some((_, gpu)) = list.card_fill(address, len) {
-        return Some((gpu, None));
-    }
     list.fill_scratch(address as *const u8, len).map(|gpu| (gpu, None))
 }
 
@@ -6376,13 +6372,6 @@ impl State {
                             }
                         }
                         if let Some((buffer, gpu)) = list.place_constant(address as usize, size as usize) {
-                            host.constant_at(index, &buffer, gpu, size);
-                            continue;
-                        }
-                        // `VICTORY_CARD_FILLS=1`: from the card part of a
-                        // reservation the card copies, not the CPU (a load
-                        // from there is ~540 ns).
-                        if let Some((buffer, gpu)) = list.card_fill(address, u64::from(size)) {
                             host.constant_at(index, &buffer, gpu, size);
                             continue;
                         }

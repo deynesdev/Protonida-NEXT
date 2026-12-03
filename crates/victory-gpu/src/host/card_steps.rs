@@ -3164,7 +3164,7 @@ void main() {
         let total_us: u64 = submit_us.iter().sum();
         eprintln!(
             "[RTX bench mode={mode}] rounds={ROUNDS} median_submit={median_us} us total_submit={total_us} us \
-             card_fills={fills_done} refused={refused} read_wait={read_wait_us} us samples_us={submit_us:?}"
+             gpu_fills={fills_done} refused={refused} read_wait={read_wait_us} us samples_us={submit_us:?}"
         );
         if shared_on {
             assert_eq!(refused, 0, "expected 0 refusals with VICTORY_SCRATCH_SHARED=1");

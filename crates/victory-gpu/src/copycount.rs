@@ -1,43 +1,23 @@
 //! The copy counter (`VICTORY_CARD_COPIES=1`, off by default; a diagnostic,
 //! to be taken out with the rest): what of the frame line's CPU copies reads
-//! or writes which of the title's allocations, and the parts of a
-//! reservation in the card's memory (`crate::cardpool`), by the place that
-//! copied; what refreshes found changed against what the writers we see
-//! wrote; and whose code took the first write faults on guarded blocks.
-//! Each kind every 5 s, per frame.
+//! or writes which of the title's allocations, by the place that copied;
+//! what refreshes found changed against what the writers we see wrote; and
+//! whose code took the first write faults on guarded blocks. Each kind every
+//! 5 s, per frame.
 //!
-//! It is what measured the card pools and the arena uploaded on write
-//! (`crate::cardpool`, `crate::arena`; RTX 3080, 2026-12-01). Kept apart
-//! from them so that it can be dropped whole.
+//! It is what measured the arena uploaded on write (`crate::arena`; RTX
+//! 3080, 2026-12-01). Kept apart from it so that it can be dropped whole.
 #![cfg(windows)]
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
-/// Whether CPU copies touching the reservation are counted
-/// (`VICTORY_CARD_COPIES=1`, off by default; a diagnostic, to be taken out
-/// with the rest): what of the frame line's copies reads or writes the card
-/// part, the PC parts before and behind it, by the place that copied.
+/// Whether CPU copies are counted (`VICTORY_CARD_COPIES=1`, off by default;
+/// a diagnostic, to be taken out with the rest).
 pub fn copies_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("VICTORY_CARD_COPIES").is_some_and(|v| v == "1"))
 }
-
-/// Which part of a reservation in the card's memory (`crate::cardpool`)
-/// `at` lies in.
-fn part_of(at: u64) -> &'static str {
-    let Some((front, front_end)) = crate::cardpool::front().filter(|_| crate::cardpool::in_reservation(at, 1)) else {
-        // A whole allocation in the card's memory (`VICTORY_CARD_WC_POOL`).
-        return if crate::cardpool::in_front(at, 1) { "CARD" } else { "-" };
-    };
-    match at {
-        _ if at < front => "before",
-        _ if at < front_end => "CARD",
-        _ => "behind",
-    }
-}
-
-type CopyKey = (&'static str, u32, &'static str, &'static str);
 
 /// The title's allocations of 64 KiB or more ([`copies_on`]), by base: size,
 /// kind, protection. A later call at the same base (a commit in a
@@ -466,11 +446,11 @@ pub(crate) fn noted_refresh(src: u64, before: &[u8], now: &[u8]) {
         })
         .collect();
     drop(allocs);
-    tracing::info!("card pools: refresh copies per frame (Shadow::copy, VICTORY_CARD_COPIES=1), all: {}", line(&all));
+    tracing::info!("copies: refresh copies per frame (Shadow::copy, VICTORY_CARD_COPIES=1), all: {}", line(&all));
     let by_reason: Vec<String> = reasons.iter().map(|(why, v)| format!("[{why}] {}", line(v))).collect();
-    tracing::info!("card pools: refresh copies per frame by why they were made (VICTORY_CARD_COPIES=1): {}", by_reason.join("; "));
+    tracing::info!("copies: refresh copies per frame by why they were made (VICTORY_CARD_COPIES=1): {}", by_reason.join("; "));
     tracing::info!(
-        "card pools: title memory per frame, changed bytes the refreshes found against bytes written by the channels we see (MB, VICTORY_CARD_COPIES=1): {}",
+        "copies: title memory per frame, changed bytes the refreshes found against bytes written by the channels we see (MB, VICTORY_CARD_COPIES=1): {}",
         against.join("; ")
     );
     // Guard faults: by allocation, then by module, with the busiest
@@ -504,11 +484,11 @@ pub(crate) fn noted_refresh(src: u64, before: &[u8], now: &[u8]) {
         .collect();
     drop(allocs);
     tracing::info!(
-        "card pools: first writes to guarded 64 KiB blocks per frame, by allocation and whose code ({:.1} not counted, the counter busy; VICTORY_CARD_COPIES=1): {}",
+        "copies: first writes to guarded 64 KiB blocks per frame, by allocation and whose code ({:.1} not counted, the counter busy; VICTORY_CARD_COPIES=1): {}",
         missed as f64 / frames,
         rows.join("; ")
     );
-    tracing::info!("card pools: refresh copies per frame by the title's allocation of their source (VICTORY_CARD_COPIES=1): {}", top.join("; "));
+    tracing::info!("copies: refresh copies per frame by the title's allocation of their source (VICTORY_CARD_COPIES=1): {}", top.join("; "));
 }
 
 /// What a copy that held landed bytes is ([`noted_landed`]): its kind
@@ -646,35 +626,26 @@ fn alloc_label(allocs: &std::collections::BTreeMap<u64, (u64, u32, u32)>, base: 
             format!("{base:#x}+{:.1} MiB mapped run in {within}", size as f64 / (1u64 << 20) as f64)
         }
         Some(&(size, kind, protect)) => {
-            format!("{base:#x}+{} MiB kind {kind:#x} protect {protect:#x} part {}", size >> 20, part_of(base))
+            format!("{base:#x}+{} MiB kind {kind:#x} protect {protect:#x}", size >> 20)
         }
         None => "not in a title allocation noted".into(),
     }
 }
 
-/// Copies counted, by (file, line, source part, destination part): copies,
-/// bytes.
-static COPIES: Mutex<Option<(std::collections::HashMap<CopyKey, (u64, u64)>, std::time::Instant, u64)>> = Mutex::new(None);
+/// Copies counted: (copies, bytes), since, frame.
+static COPIES: Mutex<Option<((u64, u64), std::time::Instant, u64)>> = Mutex::new(None);
 
-/// Time of the CPU copies by the part of the reservation their source lies
-/// in (before, card, behind, outside): nanoseconds, copies.
-static COPY_TIME: [[AtomicU64; 2]; 4] = [const { [const { AtomicU64::new(0) }; 2] }; 4];
+/// Time of the CPU copies: nanoseconds, copies.
+static COPY_TIME: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 
 /// A CPU copy from `src` took `took` ([`copies_on`]).
-pub(crate) fn noted_copy_time(src: u64, took: std::time::Duration) {
-    let i = match part_of(src) {
-        "before" => 0,
-        "CARD" => 1,
-        "behind" => 2,
-        _ => 3,
-    };
-    COPY_TIME[i][0].fetch_add(took.as_nanos() as u64, Relaxed);
-    COPY_TIME[i][1].fetch_add(1, Relaxed);
+pub(crate) fn noted_copy_time(_src: u64, took: std::time::Duration) {
+    COPY_TIME[0].fetch_add(took.as_nanos() as u64, Relaxed);
+    COPY_TIME[1].fetch_add(1, Relaxed);
 }
 
 /// A CPU copy of `len` bytes from `src` to `dst` made at `at` ([`copies_on`]).
 pub(crate) fn noted_copy(dst: u64, src: u64, len: u64, at: &'static std::panic::Location<'static>) {
-    let (from, to) = (part_of(src), part_of(dst));
     let file = at.file().rsplit(['/', '\\']).next().unwrap_or(at.file());
     let alloc = alloc_of(src);
     let into = alloc_of(dst);
@@ -698,47 +669,31 @@ pub(crate) fn noted_copy(dst: u64, src: u64, len: u64, at: &'static std::panic::
         e.1 += len;
     }
     let mut copies = COPIES.lock().unwrap_or_else(|e| e.into_inner());
-    let (map, since, frame) =
-        copies.get_or_insert_with(|| (std::collections::HashMap::new(), std::time::Instant::now(), crate::frame::current()));
-    let e = map.entry((file, at.line(), from, to)).or_default();
-    e.0 += 1;
-    e.1 += len;
+    let (total, since, frame) = copies.get_or_insert_with(|| ((0, 0), std::time::Instant::now(), crate::frame::current()));
+    total.0 += 1;
+    total.1 += len;
     if since.elapsed().as_secs() < 5 {
         return;
     }
     let now = crate::frame::current();
     let frames = now.saturating_sub(*frame).max(1) as f64;
-    let taken = std::mem::take(map);
+    let (n, b) = std::mem::take(total);
     *since = std::time::Instant::now();
     *frame = now;
     drop(copies);
     let mb = |b: u64| b as f64 / frames / (1u64 << 20) as f64;
-    let mut by_part: std::collections::BTreeMap<(&str, &str), (u64, u64)> = std::collections::BTreeMap::new();
-    for (&(_, _, f, t), &(n, b)) in &taken {
-        let e = by_part.entry((f, t)).or_default();
-        e.0 += n;
-        e.1 += b;
-    }
-    let parts: Vec<String> =
-        by_part.iter().map(|(&(f, t), &(n, b))| format!("{f} -> {t}: {:.0} copies {:.2} MB", n as f64 / frames, mb(b))).collect();
-    tracing::info!("card pools: CPU copies per frame by part, source -> destination (VICTORY_CARD_COPIES=1): {}", parts.join("; "));
-    let times: Vec<String> = ["before", "CARD", "behind", "outside"]
-        .iter()
-        .enumerate()
-        .map(|(i, name)| {
-            let (ns, n) = (COPY_TIME[i][0].swap(0, Relaxed), COPY_TIME[i][1].swap(0, Relaxed));
-            format!("from {name}: {:.2} ms in {:.0} copies ({:.2} us each)", ns as f64 / frames / 1e6, n as f64 / frames, if n == 0 { 0.0 } else { ns as f64 / n as f64 / 1e3 })
-        })
-        .collect();
-    tracing::info!("card pools: CPU copy time per frame by the part their source lies in, all threads (VICTORY_CARD_COPIES=1): {}", times.join("; "));
-    let mut sites: Vec<(&CopyKey, &(u64, u64))> = taken.iter().filter(|((_, _, f, t), _)| *f != "-" || *t != "-").collect();
-    sites.sort_by_key(|(_, (_, b))| std::cmp::Reverse(*b));
-    let sites: Vec<String> = sites
-        .iter()
-        .take(16)
-        .map(|&(&(file, line, f, t), &(n, b))| format!("{file}:{line} {f} -> {t} {:.0} copies {:.2} MB", n as f64 / frames, mb(b)))
-        .collect();
-    tracing::info!("card pools: CPU copies touching the reservation per frame, most bytes first (VICTORY_CARD_COPIES=1): {}", sites.join("; "));
+    tracing::info!(
+        "copies: CPU copies per frame (VICTORY_CARD_COPIES=1): {:.0} copies {:.2} MB",
+        n as f64 / frames,
+        mb(b)
+    );
+    let (ns, cn) = (COPY_TIME[0].swap(0, Relaxed), COPY_TIME[1].swap(0, Relaxed));
+    tracing::info!(
+        "copies: CPU copy time per frame, all threads (VICTORY_CARD_COPIES=1): {:.2} ms in {:.0} copies ({:.2} us each)",
+        ns as f64 / frames / 1e6,
+        cn as f64 / frames,
+        if cn == 0 { 0.0 } else { ns as f64 / cn as f64 / 1e3 }
+    );
     let by = BY_ALLOC.lock().unwrap_or_else(|e| e.into_inner()).take().unwrap_or_default();
     let mut alloc: std::collections::HashMap<u64, (u64, u64, Vec<(&str, u32, u64)>)> = std::collections::HashMap::new();
     for (&(base, file, line), &(n, b)) in &by {
@@ -783,11 +738,11 @@ pub(crate) fn noted_copy(dst: u64, src: u64, len: u64, at: &'static std::panic::
         .collect();
     drop(allocs);
     tracing::info!(
-        "card pools: CPU copies per frame by the title's allocation of their source, most bytes first (VICTORY_CARD_COPIES=1): {}",
+        "copies: CPU copies per frame by the title's allocation of their source, most bytes first (VICTORY_CARD_COPIES=1): {}",
         list.join("; ")
     );
     tracing::info!(
-        "card pools: CPU copies per frame by the MiB their source starts in (VICTORY_CARD_COPIES=1): {} MiB touched, half the bytes          from the busiest {half}; busiest: {}",
+        "copies: CPU copies per frame by the MiB their source starts in (VICTORY_CARD_COPIES=1): {} MiB touched, half the bytes          from the busiest {half}; busiest: {}",
         mib.len(),
         busiest.join("; ")
     );

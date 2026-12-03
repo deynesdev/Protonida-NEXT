@@ -45,19 +45,6 @@ fn merge_mask(first_page: usize, last_page: usize) -> u64 {
 
 /// A title buffer's host copy.
 pub(crate) struct Shadow {
-    /// A title buffer across the front of a reservation in the card's own
-    /// memory (`crate::cardpool`): this copy is in place over one buffer whose
-    /// front tiles are the title's bytes and whose back tiles are this, the
-    /// copy of the part behind the front (the PC's memory, kept as any copy).
-    /// What is refreshed or declared written here goes to it, cut to its
-    /// range; the front has nothing to copy either way.
-    parts: Vec<Arc<Shadow>>,
-    /// A copy over title memory in the card's memory (`crate::cardpool`;
-    /// such memory takes no write watch or guard, and a CPU load there is
-    /// ~540 ns): the writers' notices' count when it was last copied whole
-    /// (`u64::MAX`: never). An unwatched refresh copies nothing while the
-    /// count stands (`cardpool::card_generation`).
-    card_seen: AtomicU64,
     /// Title memory's pages of 4 KiB (from the one `start` lies in on), a bit
     /// each, that what shaders wrote was put into since a refresh last looked
     /// at them ([`Shadow::take_landed`]); empty until then.
@@ -596,51 +583,6 @@ pub(crate) fn card_stats() -> [u64; 10] {
 /// has one piece more).
 pub(crate) fn card_hash_bytes(size: u64) -> u64 {
     (size / PIECE as u64 + 2) * 16
-}
-
-thread_local! {
-    /// The card's side [`card_or_pool`] hands out next: a buffer over both of
-    /// `crate::cardpool`'s heaps, for the copy being made.
-    static POOL_CARD: std::cell::RefCell<Option<ID3D12Resource>> = const { std::cell::RefCell::new(None) };
-}
-
-/// The copy of `[start, start + len)`, a part of a reservation before or
-/// behind its part in the card's memory (`crate::cardpool`): the PC's memory,
-/// kept as any copy in the card's memory, its card's side `side` (a buffer
-/// over the heap the buffer across the card part shows there).
-#[cfg(windows)]
-fn pool_copy(start: u64, len: u64, side: ID3D12Resource) -> Option<Arc<Shadow>> {
-    let size = len.next_multiple_of(1 << 16);
-    POOL_CARD.with_borrow_mut(|c| *c = Some(side));
-    let sides = buffer_sides(size, card_or_pool, &CARD_BYTES[0]);
-    POOL_CARD.with_borrow_mut(|c| *c = None);
-    let (buffer, data, cpu) = sides?;
-    let card = cpu.map(|staging| Card {
-        staging,
-        before: std::sync::OnceLock::new(),
-        before_lock: Mutex::new(()),
-        dirty: Mutex::default(),
-        sent: Mutex::default(),
-        touched: Default::default(),
-        me: std::sync::OnceLock::new(),
-        size,
-        arena: Arena::No,
-    });
-    card.as_ref()?;
-    crate::host::name(&buffer, || format!("title memory {start:#x}+{len:#x} behind the card's memory, its card side"));
-    tracing::info!(start = format_args!("{start:#x}"), len, "card pools: a part beside the card part is copied as any copy in the card's memory");
-    // SAFETY: a live buffer.
-    let gpu = unsafe { buffer.GetGPUVirtualAddress() };
-    let mut shadow = Shadow::new(buffer, data, gpu, start, len);
-    shadow.card = card;
-    let shadow = Arc::new(shadow);
-    carded(&shadow);
-    Some(shadow)
-}
-
-/// [`card_for`], or the card's side `crate::cardpool` made for this copy.
-fn card_or_pool(size: u64) -> Option<ID3D12Resource> {
-    POOL_CARD.with_borrow_mut(Option::take).or_else(|| card_for(size))
 }
 
 /// A buffer of `size` bytes in the card's memory for a title buffer's
@@ -5982,24 +5924,9 @@ impl Shadow {
         shadow
     }
 
-    /// Of `[address, address + len)`, the pieces in [`Shadow::parts`]' ranges,
-    /// with each part.
-    fn in_parts(&self, address: u64, len: u64) -> impl Iterator<Item = (&Arc<Shadow>, u64, u64)> {
-        self.parts.iter().filter_map(move |part| {
-            let (lo, hi) = (address.max(part.start), address.saturating_add(len).min(part.start + part.len));
-            (hi > lo).then_some((part, lo, hi - lo))
-        })
-    }
-
     /// Brings `len` bytes at `address` up to date when `list` is submitted,
     /// and keeps the copy alive until the list is reset.
     pub(crate) fn refresh(self: &Arc<Self>, list: &HostList, address: u64, len: u64) {
-        if !self.parts.is_empty() {
-            for (part, at, n) in self.in_parts(address, len) {
-                part.refresh(list, at, n);
-            }
-            return;
-        }
         let len = len.min(self.start + self.len - address);
         #[cfg(feature = "diagnostics")]
         crate::facewatch::asked(self.face_side(), address, len);
@@ -6104,8 +6031,6 @@ impl Shadow {
             fallback: (0, crate::residency::Fallback::ViewCopy),
             before_me: Mutex::default(),
             taken_over: Default::default(),
-            parts: Vec::new(),
-            card_seen: AtomicU64::new(u64::MAX),
         }
     }
 
@@ -6152,12 +6077,6 @@ impl Shadow {
     /// before the submission (a copy per declared range and submission);
     /// a GPU-side dirty mask would save that if big ranges make it slow.
     pub(crate) fn gpu_writes(self: &Arc<Self>, list: &HostList, address: u64, len: u64) {
-        if !self.parts.is_empty() {
-            for (part, at, n) in self.in_parts(address, len) {
-                part.gpu_writes(list, at, n);
-            }
-            return;
-        }
         // A slot made before a longer window took the place of this one's
         // window may be what the shaders write through.
         self.forward(address, len, |before, address, len| before.gpu_writes(list, address, len));
@@ -6236,12 +6155,6 @@ impl Shadow {
     /// sub-ranges whose title page protection forbids GPU writes
     /// ([`title_memory_gpu_readonly`]) when `VICTORY_GPU_RO_SKIP` is enabled.
     pub(crate) fn shader_writes(self: &Arc<Self>, list: &HostList, address: u64, len: u64, pipeline: usize) {
-        if !self.parts.is_empty() {
-            for (part, at, n) in self.in_parts(address, len) {
-                part.shader_writes(list, at, n, pipeline);
-            }
-            return;
-        }
         let _ = pipeline;
         #[cfg(windows)]
         crate::arena::mirror::census_wrote(address, len);
@@ -6256,12 +6169,6 @@ impl Shadow {
             // a later submission that reads these title bytes waits for the
             // flight instead of reading ahead of the card's writes. Nothing
             // is snapshotted or landed for it (`writing`, the landing skip).
-            // In the card's memory too (`crate::cardpool`): its textures are
-            // detiled again once the flight is done (`copy_back_done`).
-            #[cfg(windows)]
-            let card = crate::cardpool::in_front(address, len);
-            #[cfg(not(windows))]
-            let card = false;
             // Over the pool's mirror its own copy-back lands what shaders
             // write (`crate::arena::mirror`): not declared as a flight's
             // write here, or every CPU step that reads those bytes waits for
@@ -6271,7 +6178,7 @@ impl Shadow {
             let mirrored = crate::arena::mirror::in_pool(address as usize);
             #[cfg(not(windows))]
             let mirrored = false;
-            if (crate::inplace::land_level() > 0 && !mirrored) || card {
+            if crate::inplace::land_level() > 0 && !mirrored {
                 let len = len.min(self.left(address));
                 if len != 0 {
                     self.written.store(true, Ordering::Relaxed);
@@ -6753,11 +6660,11 @@ impl Shadow {
         #[cfg(feature = "diagnostics")]
         crate::facewatch::landed(self.face_side(), ranges);
         if self.place.is_some() {
-            // The card wrote these title bytes in its own memory: textures
-            // there are told (`crate::cardpool::card_written`).
+            // The card wrote these title bytes: mirrored textures over them
+            // are told (`crate::arena::mirror::card_written`).
             #[cfg(windows)]
             for &(from, to) in ranges {
-                crate::cardpool::card_written(from as u64, to.saturating_sub(from) as u64);
+                crate::arena::mirror::card_written(from as u64, to.saturating_sub(from) as u64);
             }
             return;
         }
@@ -7443,24 +7350,6 @@ impl Shadow {
         }
         #[cfg(feature = "diagnostics")]
         crate::copystat::add(crate::copystat::C::WholeBytes, (to - from) as u64);
-        // Over the card's memory: copied (whole, once) only when a writer's
-        // notice came since; else nothing is new. 10 such copies a frame,
-        // 13 MB read there at ~4 ms each, none changed (run wcpool-copies,
-        // 2026-12-01).
-        #[cfg(windows)]
-        if crate::cardpool::in_front(self.start, self.len) {
-            let now = crate::cardpool::card_generation(self.start, self.len);
-            let seen = self.card_seen.load(Ordering::Relaxed);
-            if seen != u64::MAX && now <= seen {
-                return 0;
-            }
-            self.card_seen.store(now, Ordering::Relaxed);
-            let (start, end) = (self.start as usize, (self.start + self.len) as usize);
-            #[cfg(windows)]
-            crate::copycount::copy_reason("unwatched, whole, after a notice");
-            self.copy(start, end);
-            return end - start;
-        }
         #[cfg(feature = "diagnostics")]
         let started = std::time::Instant::now();
         #[cfg(windows)]
@@ -7938,8 +7827,6 @@ impl Shadow {
     pub(crate) fn landing_class(&self) -> crate::copycount::Held {
         let kind = if self.place.is_some() {
             if self.window { "placed window" } else { "placed" }
-        } else if !self.parts.is_empty() {
-            "split at a card pool front"
         } else if self.window && self.mapped {
             "window in card memory mapped"
         } else if self.window {
@@ -9200,25 +9087,6 @@ pub(crate) fn peek(address: u64, len: u64) -> Option<Arc<Shadow>> {
     state.map.get(&key)?.shadow.clone()
 }
 
-/// The title buffers that overlap `[start, end)`: start, end, and of their
-/// host copy, if any: whether in place, whether with a card side. For
-/// `crate::cardpool`'s census.
-pub(crate) fn buffers_overlapping(start: u64, end: u64) -> Vec<(u64, u64, Option<(bool, bool)>)> {
-    let state = buffers_read();
-    state
-        .map
-        .iter()
-        .filter(|((s, _), e)| *s < end && e.end > start)
-        .map(|((s, _), e)| (*s, e.end, e.shadow.as_ref().map(|sh| (sh.in_place(), sh.card.is_some()))))
-        .collect()
-}
-
-/// For `crate::cardpool`'s census: start, length, window, in place, card
-/// side, parts.
-pub(crate) fn describe(shadow: &Shadow) -> (u64, u64, bool, bool, bool, usize) {
-    (shadow.start, shadow.len, shadow.window, shadow.place.is_some(), shadow.card.is_some(), shadow.parts.len())
-}
-
 /// All live host copies (title buffer shadows and loose windows) whose title
 /// address range overlaps `[address, address + len)`.
 pub(crate) fn peek_overlapping(address: u64, len: u64) -> Vec<Arc<Shadow>> {
@@ -9425,44 +9293,6 @@ fn lookup_buffer(address: u64, len: u64) -> BufferHit {
             entry.shadow = Some(Arc::new(Shadow::placed(placed, key.0, len, false)));
             return BufferHit::Found(entry.shadow.clone());
         }
-        // In the card's own memory mapped for the CPU (`crate::cardpool`):
-        // whole in the front, the title's bytes are the card's; across its
-        // end, the card's side is one buffer over both heaps.
-        #[cfg(windows)]
-        if crate::cardpool::in_front(key.0, len) {
-            if let Some(placed) = crate::cardpool::placed_in_front(key.0, len) {
-                let shadow = Arc::new(Shadow::placed(placed, key.0, len, false));
-                remember_placed(&shadow);
-                entry.shadow = Some(shadow);
-                return BufferHit::Found(entry.shadow.clone());
-            }
-            if let Some((reserved, card_start, front_end)) = crate::cardpool::reserved_for(key.0, size)
-                && let Some(heap) = crate::cardpool::the_front_heap()
-                && let Some(back) = if key.0 + len > front_end {
-                    crate::cardpool::back_buffer((key.0 + len - front_end).next_multiple_of(1 << 16))
-                        .and_then(|side| pool_copy(front_end, key.0 + len - front_end, side))
-                        .map(Some)
-                } else {
-                    // (Nothing behind the card part.)
-                    Some(None)
-                }
-                && let Some(lead) = if key.0 < card_start {
-                    crate::cardpool::lead_buffer(card_start - key.0).and_then(|side| pool_copy(key.0, card_start - key.0, side)).map(Some)
-                } else {
-                    Some(None)
-                }
-            {
-                // SAFETY: a live buffer.
-                let gpu = unsafe { reserved.GetGPUVirtualAddress() };
-                let placed = crate::inplace::Placed { buffer: reserved, heap, gpu, bias: 0, keep: None };
-                let mut shadow = Shadow::placed(placed, key.0, len, false);
-                shadow.parts = lead.into_iter().chain(back).collect();
-                let shadow = Arc::new(shadow);
-                remember_placed(&shadow);
-                entry.shadow = Some(shadow);
-                return BufferHit::Found(entry.shadow.clone());
-            }
-        }
         // Renderer port 1 (`crate::port`, `VICTORY_PORT_CONSTANTS=1`): the
         // title's 32-bit graphics heap in place, big or not.
         if let Some(placed) = crate::port::place_for(key.0, len, false) {
@@ -9529,7 +9359,7 @@ fn lookup_buffer(address: u64, len: u64) -> BufferHit {
             entry.shadow = Some(shadow);
             return BufferHit::Found(entry.shadow.clone());
         }
-        let Some((buffer, data, cpu)) = buffer_sides(size, card_or_pool, &CARD_BYTES[0]) else {
+        let Some((buffer, data, cpu)) = buffer_sides(size, card_for, &CARD_BYTES[0]) else {
             return BufferHit::Found(None);
         };
         let card = cpu.map(|staging| {
@@ -10092,14 +9922,6 @@ fn made_window(start: u64, len: u64) -> Option<Arc<Shadow>> {
     #[cfg(windows)]
     if let Some(placed) = crate::arena::mirror::placed(start, len) {
         return Some(Arc::new(Shadow::placed(placed, start, len, true)));
-    }
-    // In the card's own memory mapped for the CPU (`crate::cardpool`): the
-    // title's bytes are the card's.
-    #[cfg(windows)]
-    if let Some(placed) = crate::cardpool::placed_in_front(start, len) {
-        let shadow = Arc::new(Shadow::placed(placed, start, len, true));
-        remember_placed(&shadow);
-        return Some(shadow);
     }
     // In place, if asked for and the window's memory can be opened: the
     // window is the title's own memory, with nothing to copy.

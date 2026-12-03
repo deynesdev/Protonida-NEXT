@@ -133,8 +133,7 @@ title reads). Steam starts `victory.exe` itself:
 ## Requirements and the script launcher
 
 You need Windows 10 or 11 (x64), a CPU with AVX2, 32 GB of RAM or more, an
-SSD, an NVIDIA GeForce RTX card with a recent driver and resizable BAR on
-(for this fork's card pools; RTX 40 or later for frame
+SSD, an NVIDIA GeForce RTX card with a recent driver (RTX 40 or later for frame
 generation, with hardware-accelerated GPU scheduling on; more than 2x needs an
 RTX 50), [Rust](https://rustup.rs) (the toolchain is pinned), the Visual Studio
 Build Tools with "Desktop development with C++", and **your own dump** of the

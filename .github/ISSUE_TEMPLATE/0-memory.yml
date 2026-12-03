@@ -1,5 +1,5 @@
 name: Memory model problem
-description: "A problem that goes away with one of SandBar's memory switches off (card pools, heap hooks, pool mirror and the rest)."
+description: "A problem that goes away with one of SandBar's memory switches off (heap hooks, pool mirror and the rest)."
 title: "[memory] "
 labels: [bug, memory]
 body:
@@ -21,15 +21,14 @@ body:
     attributes:
       label: Which switch makes it go away
       description: "The switch you turned off (for example `--set VICTORY_POOL_MIRROR=0`), and what happened with each one you tried."
-      placeholder: "VICTORY_POOL_MIRROR=0: gone. VICTORY_CARD_POOLS=0: still there."
+      placeholder: "VICTORY_POOL_MIRROR=0: gone. VICTORY_HEAP_HOOKS=0: still there."
     validations:
       required: true
   - type: input
     id: gpu
     attributes:
-      label: GPU, driver and resizable BAR
-      description: Whether resizable BAR is on matters for the card pools.
-      placeholder: RTX 3080 10 GB, driver 621.24, resizable BAR on
+      label: GPU and driver
+      placeholder: RTX 3080 10 GB, driver 621.24
     validations:
       required: true
   - type: input

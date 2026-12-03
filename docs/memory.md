@@ -55,55 +55,6 @@ whoever wrote it.
 
 ## What the fork does, region by region
 
-### Card pools: the title's stores are the upload
-
-`VICTORY_CARD_POOLS=185:38:47` (`crates/victory-gpu/src/cardpool.rs`, with
-`crates/victory-hle/src/modules/xmem.rs` and `crates/victory-gpu/src/shadow.rs`).
-
-The title makes all its GPU memory while it loads. One reservation of
-**185 MiB** holds the 174 MiB buffer its instance-culling programs, constant
-ring and indirect arguments live in. The title splits it at fixed offsets
-into parts with different memory kinds. Card pools split it the same way:
-
-- the **38 MiB lead** stays in PC memory. It holds the title's descriptor
-  heap, which the layer reads at every draw while recording lists. A CPU load
-  from card memory costs about 540 ns against about 0.2 ns from PC memory;
-  with the heap on the card the game ran at 4 fps.
-- the next **47 MiB**, write-combined memory the title's CPU writes and does
-  not read, is a D3D12 **GPU upload heap** (`D3D12_HEAP_TYPE_GPU_UPLOAD`):
-  card memory mapped for the CPU through the **resizable BAR**. The heap is
-  placed at the title's own address, so the title's CPU stores go straight
-  into VRAM. **Its stores are the upload**: no copy, no write watch, no guard,
-  no compare.
-- the **100 MiB back**, cached memory, stays in PC memory; its copy for the
-  GPU is in a second heap of card memory.
-
-The driver gives each heap its address range when it is made, from the bottom
-up; the layer makes the heap and reserves the PC parts right before and behind
-it. This only works with high-entropy address randomisation off: `victory.exe`
-is linked with `/HIGHENTROPYVA:NO` (`apps/victory/build.rs`). With it on, the
-driver's ranges lie above 2^40, outside the title's window, and card pools are
-not made (the log says so).
-
-Card pools need a resizable BAR, a recent Windows 11 (24H2 or newer; Windows
-10 has no GPU upload heaps, resizable BAR on or not) and a driver that offers
-them. When the device says it offers none (`D3D12_OPTIONS16`), the log says
-`card pools: the device offers no GPU upload heaps`, a message box says what
-they need (with no report form: `VICTORY_CARD_POOLS=0` stops it), and the
-reservation is made as before. When the heap's creation fails anyway, the log
-says `card pools: no heap in the card's memory mapped for the CPU`.
-
-This is the idea the fork is named after: a stretch of memory between CPU and
-GPU that both reach directly.
-
-### Card fills
-
-`VICTORY_CARD_FILLS=1` (`crates/victory-gpu/src/host/card_fills.rs`).
-
-Constant buffer views that read out of the card pools are copied by the card
-into a ring of the list's, not read by the CPU: about 3,500 such fills a frame
-read by the CPU from the card part cost 37 ms.
-
 ### Heap hooks: the descriptor heap is never read back
 
 `VICTORY_HEAP_HOOKS=1` (`crates/victory-gpu/src/heap_hooks.rs`; the sites
@@ -113,8 +64,8 @@ Every store the title makes into its descriptor heap is hooked when the title
 is loaded, and so are its `memcpy`, `memmove` and `memset` and the layer's own
 record writes. A hooked write notes which **32-byte descriptor records** it
 wrote. The heap's sync reads and makes only those records; it never reads the
-heap back to find what changed. With the heap in the card pools' lead, reading
-it whole cost **35 ms a frame**; with the hooks, **1.3 ms**.
+heap back to find what changed (reading it whole cost **35 ms a frame**; with
+the hooks, **1.3 ms**).
 
 The hooks also tell the write watch the **4 KiB parts** they wrote instead of
 whole 64 KiB blocks (`VICTORY_HEAP_HOOKS_PARTS`, on with the hooks;
@@ -129,10 +80,9 @@ and traced (`heap-writers.tsv`).
 `VICTORY_POOL_MIRROR=1277` (`crates/victory-gpu/src/arena/mirror.rs`,
 `crates/victory-gpu/src/host/arena_uploads.rs`).
 
-The title's **1277 MiB write-combined GPU pool** cannot simply be placed in
-card memory like the card pools: the title's CPU reads it a lot, and with it
-in the card's memory the title's streaming thread ran about six times longer.
-So the pool stays in PC memory, and a mirror of it lives on the card:
+The title's **1277 MiB write-combined GPU pool** stays in PC memory (the
+title's CPU reads it a lot, and with it in card memory the title's streaming
+thread ran about six times longer), and a mirror of it lives on the card:
 
 - one **reserved buffer** per 1 GiB window; its 64 KiB **tiles get memory
   when first used** (a buffer, view or texture over them is made). Buffers and
@@ -236,8 +186,7 @@ page-pool views.
 `VICTORY_NO_GUARDS=1` (`crates/victory-gpu/src/watch.rs`) and
 `VICTORY_COMING_AT_SUBMIT=1` (`crates/victory-gpu/src/host.rs`).
 
-Guards are kept only on the descriptor heaps and on the card pools'
-reservation (whose PC parts only the guards keep up to date). Everywhere else
+Guards are kept only on the descriptor heaps. Everywhere else
 a write is known only when its writer tells it or the per-submission sweep
 finds it, which is the console's rule. The title's threads no longer wait on
 guard faults or the guards' lock.
@@ -320,9 +269,7 @@ the time. It is now off unless asked for, as the other diagnostics are.
 
 | Title memory | Size | Where it lives with the fork's defaults | How the card sees CPU writes | How the CPU sees GPU writes |
 |---|---|---|---|---|
-| Card pools: lead (descriptor heap) | 38 MiB | PC memory, with a copy for the GPU | heap hooks tell the records written; guards on the heap | as before (compare and landing) |
-| Card pools: write-combined part | 47 MiB | **card memory, mapped for the CPU through the BAR** | the title's stores are already there | (title does not read it) |
-| Card pools: cached back | 100 MiB | PC memory, with a copy in card memory | guards and refresh, as before | as before (compare and landing) |
+| Descriptor heap | ~38 MiB | PC memory, with a copy for the GPU | heap hooks tell the records written; guards on the heap | as before (compare and landing) |
 | Write-combined GPU pool | 1277 MiB | PC memory, **mirrored** in reserved card buffers; textures over it detiled from the mirror | one write-watch sweep and batched upload per submission | not copied back (`VICTORY_POOL_BACK=0`); the GPU's own readers see the mirror |
 | GPU arena | 16 GiB reserved | PC memory, with copies for the GPU | refreshed from the writers' notices only | (title does not read it back) |
 | Cached GPU memory the title reads back | varies | PC memory, **opened in place** as a host heap | (the card reads it in place) | the GPU writes it in place, nothing to land |
@@ -332,9 +279,6 @@ the time. It is now off unless asked for, as the other diagnostics are.
         title's CPU                                        the card (GPU)
   ┌──────────────────────┐                         ┌──────────────────────────┐
   │ PC memory (RAM)      │                         │ VRAM                     │
-  │                      │   stores, via the BAR   │                          │
-  │  card pools' 47 MiB ─┼────────────────────────►│ GPU upload heap          │
-  │  (mapped from VRAM)  │                         │  (same address as title) │
   │                      │  sweep + batched upload │                          │
   │  1277 MiB pool ──────┼────────────────────────►│ pool mirror (tiles)      │
   │                      │   (no copy-back)        │  textures detiled here   │
@@ -353,9 +297,7 @@ All of these are defaults of **`victory play`**, which is also what
 `apps/victory/src/play.rs`, `SETTINGS`:
 
 ```
-VICTORY_CARD_POOLS=185:38:47
 VICTORY_HEAP_HOOKS=1
-VICTORY_CARD_FILLS=1
 VICTORY_ARENA_UPLOAD=1
 VICTORY_LAND_IN_PLACE=2
 VICTORY_POOL_MIRROR=1277
@@ -400,9 +342,8 @@ there, add the switches with `-More`:
 
 ```powershell
 scripts\play-nvidia.ps1 -Exe 'D:\Games\MyDump\game_scarlett_master.exe' -More @{
-  VICTORY_CARD_POOLS='185:38:47'; VICTORY_HEAP_HOOKS='1'; VICTORY_CARD_FILLS='1'
-  VICTORY_ARENA_UPLOAD='1'; VICTORY_LAND_IN_PLACE='2'; VICTORY_POOL_MIRROR='1277'
-  VICTORY_POOL_MIRROR_TEXTURES='1'; VICTORY_POOL_BACK='0'
+  VICTORY_HEAP_HOOKS='1'; VICTORY_ARENA_UPLOAD='1'; VICTORY_LAND_IN_PLACE='2'
+  VICTORY_POOL_MIRROR='1277'; VICTORY_POOL_MIRROR_TEXTURES='1'; VICTORY_POOL_BACK='0'
   VICTORY_POOL_COHERENT='1'; VICTORY_POOL_COHERENT_DIFF='1'; VICTORY_POOL_COHERENT_NARROW='1'
   VICTORY_NO_GUARDS='1'; VICTORY_COMING_AT_SUBMIT='1'
   VICTORY_SUBMIT_FRAMES='2'; VICTORY_SUBMIT_DEPTH='128'
@@ -410,7 +351,7 @@ scripts\play-nvidia.ps1 -Exe 'D:\Games\MyDump\game_scarlett_master.exe' -More @{
 ```
 
 `VICTORY_MEMORY_MODEL=optimistic` (for `victory run`) sets only the first part
-of the model (card pools, card fills, arena upload, land in place), and only
+of the model (arena upload, land in place), and only
 where they are not set by hand.
 
 ## Measured results
@@ -473,34 +414,18 @@ more testing on other graphics cards**: please report your card, its video
 memory, the profile and the frame rate.
 
 **Series X profile.** It gets its own sizes (its write-combined GPU pool is
-2199 MiB, which the pool mirror takes; the 185 MiB reservation is the same on
-both). Measured once on the same PC, release build, with the current defaults:
-about 10-13 fps at 1920x1080 without DLSS, and **about 21 fps with DLSS
-Performance to 2560x1440** (the card about 87% busy, video memory full at 9.6 of
-10 GB with textures waiting for room). It ran without problems in three short
-runs; card pools on it hung a PC once in early testing, before the fixes the
-model has now, so treat it as lightly tested.
-
-**Resizable BAR placement may be unstable.** Card pools put part of the game's
-memory in the card's memory through resizable BAR, at the address the game
-expects; that is new and has been tried on one card and driver. Card pools need
-resizable BAR on and a recent Windows 11. If they cannot be made (resizable
-BAR off, Windows 10, or the placement fails), the game goes on without them, a little slower, and **a message box says
-what failed**: press Ctrl+C in it to copy the text, then Yes to open the report
-form and paste it there with your log. `VICTORY_CARD_POOLS_POPUP=0` keeps the
-message in the log only.
+2199 MiB, which the pool mirror takes). Measured once on the same PC, release
+build, with the current defaults: about 10-13 fps at 1920x1080 without DLSS,
+and **about 21 fps with DLSS Performance to 2560x1440** (the card about 87%
+busy, video memory full at 9.6 of 10 GB with textures waiting for room). It ran
+without problems in three short runs; treat it as lightly tested.
 
 ## Known limits and open work
 
 - **Measured mostly with the Series S profile.** The Series X profile gets its own
   sizes: `victory play` gives the pool mirror the Series X pool's 2199 MiB
-  (Series S: 1277); the 185 MiB reservation card pools split is the same size
-  on both. It has been measured only once with the memory model (see "Series X
-  profile" above): card pools on it hung a PC once in early testing, before the
-  fixes the model has now.
-- **Resizable BAR is required for card pools.** Without it they are not made
-  and the reservation falls back to how it was made before; that fallback is
-  untested.
+  (Series S: 1277). It has been measured only once with the memory model (see
+  "Series X profile" above).
 - **Some faces still load gray at times.** Likely VRAM pressure on a 10 GB
   card: the pool mirror's tiles are not counted against the texture budget.
 - **About 3.4 GB of shadow windows still live in PC memory** and are read by
@@ -523,9 +448,8 @@ message in the log only.
   (card memory the CPU maps) and `OpenExistingHeapFromAddress1` (PC memory the
   GPU maps), which is what this fork uses.
 - Not used yet, because they showed no gain or broke something: the arena
-  mirrored on the card (`VICTORY_ARENA_MIRROR=1`), the card's diff of landings
-  (`VICTORY_LAND_GPU_DIFF`), and the whole 1277 MiB pool in card memory
-  (`VICTORY_CARD_WC_POOL`).
+  mirrored on the card (`VICTORY_ARENA_MIRROR=1`) and the card's diff of
+  landings (`VICTORY_LAND_GPU_DIFF`).
 
 ## See also
 

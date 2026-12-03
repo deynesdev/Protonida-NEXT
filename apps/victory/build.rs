@@ -18,11 +18,8 @@
 //! is the version the `D3D12` folder holds.
 //!
 //! `/HIGHENTROPYVA:NO`: the address space is randomised from a low start, not
-//! from one above 2^40. Mappings the driver places itself (the card's memory
-//! mapped for the CPU, `victory_gpu::cardpool`) then land where the title's
-//! addresses lie, below the by-address directory's 2^37: with high entropy
-//! they were always above 2^40 (RTX 3080, 2026-12-01), out of the title's
-//! window. Measured cost: our own memory lands among the title's, and the
+//! from one above 2^40, matching the measured memory layout (RTX 3080,
+//! 2026-12-01). Measured cost: our own memory lands among the title's, and the
 //! Series X profile's 6.5 GB heap found its window fragmented (largest free
 //! run 6 GB; the title's spare given back, `VICTORY_TITLE_SPARE_MB`); the
 //! Series S profile was unaffected in six runs.

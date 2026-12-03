@@ -1809,7 +1809,6 @@ fn create() -> anyhow::Result<Host> {
                     .is_ok()
             {
                 tracing::info!(adapter = %name, own_memory_mb = own >> 20, "host device on the card the monitor is on, else the one with the most memory of its own (VICTORY_ADAPTER names another)");
-                let _ = ADAPTER_NAME.set(format!("{name} ({} MB of its own memory)", own >> 20));
             }
             if device.is_none() {
                 D3D12CreateDevice(None, D3D_FEATURE_LEVEL_12_0, &mut device)
@@ -1976,15 +1975,6 @@ impl Host {
 
 /// DXGI may return hardware for `EnumWarpAdapter` (notably under Proton).
 /// Reject it before creating a device in diagnostics' software-only mode.
-/// The card the host device was made on, as said when it was chosen (for
-/// messages to the player).
-static ADAPTER_NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-
-/// [`ADAPTER_NAME`], or "unknown".
-pub(crate) fn adapter_name() -> String {
-    ADAPTER_NAME.get().cloned().unwrap_or_else(|| "unknown".to_owned())
-}
-
 pub(crate) fn warp_adapter() -> windows::core::Result<IDXGIAdapter> {
     // SAFETY: plain DXGI adapter queries.
     unsafe {
@@ -2713,9 +2703,6 @@ struct PreludePlan {
     detiles: Vec<std::sync::Arc<crate::texture::Staging>>,
     _aliased: Vec<std::sync::Arc<crate::resource::HostTexture>>,
     submission: u64,
-    /// The submission's constant fills made by the card ([`card_fills`]):
-    /// in the first list's prelude only, which runs in front of them all.
-    card_fills: Vec<card_fills::Copy>,
 }
 
 struct PreludeJob {
@@ -4822,15 +4809,6 @@ struct Deferred {
     between_uavs: Vec<(ID3D12Resource, u64)>,
     /// Device-local scratch buffers already in `COMMON`, recycled on drop.
     retired_uavs: Vec<(ID3D12Resource, u64)>,
-    /// With `VICTORY_CARD_FILLS=1`: constant fills the card makes in front
-    /// of the submission ([`card_fills`]), and the ring buffer they go into
-    /// now `(buffer, capacity, used)`; it ends every submission common.
-    card_fills: Vec<card_fills::Fill>,
-    card_ring: Option<(ID3D12Resource, u64, u64)>,
-    /// Those fills since the list last wrote title memory (source, bytes):
-    /// the ring buffer and the GPU address, one fill for every ask, as
-    /// `filled` is for the CPU's.
-    card_filled: std::collections::HashMap<(usize, u64), (ID3D12Resource, u64), std::hash::BuildHasherDefault<AddressHash>>,
     /// What of ours the list's commands use and that may be used again only
     /// once the list has run its last time: let go when it is reset
     /// ([`HostList::hold`]).
@@ -4858,17 +4836,11 @@ impl Deferred {
         self.gpu_written.clear();
         self.filled.clear();
         self.constants.clear();
-        self.card_filled.clear();
     }
     /// Clears all recorded entries while preserving heap allocations for reuse.
     fn clear(&mut self) {
         give_chunks(std::mem::take(&mut self.plane_uploads));
         give_uploads(std::mem::take(&mut self.pooled));
-        self.card_fills.clear();
-        self.card_filled.clear();
-        if let Some((ring, cap, _)) = self.card_ring.take() {
-            self.retired_uavs.push((ring, cap));
-        }
         // As on drop: the list's device-local scratch buffers go back to
         // the pool (`uav_pool`).
         let mut uavs = std::mem::take(&mut self.retired_uavs);
@@ -4966,9 +4938,6 @@ impl Drop for Deferred {
     fn drop(&mut self) {
         give_chunks(std::mem::take(&mut self.plane_uploads));
         give_uploads(std::mem::take(&mut self.pooled));
-        if let Some((ring, cap, _)) = self.card_ring.take() {
-            self.retired_uavs.push((ring, cap));
-        }
         let mut uavs = std::mem::take(&mut self.retired_uavs);
         uavs.append(&mut self.between_uavs);
         uav_pool::retire_uavs(uavs);
@@ -7670,7 +7639,6 @@ mod frame_log;
 pub(crate) mod awake;
 #[cfg(test)]
 mod bus;
-mod card_fills;
 mod card_steps;
 #[cfg(feature = "diagnostics")]
 mod fill_wait;
@@ -7698,6 +7666,39 @@ mod smooth;
 #[cfg_attr(not(feature = "diagnostics"), allow(dead_code))]
 mod flicker;
 mod recycle;
+
+/// Gives `object` (a heap or committed resource) residency `priority`;
+/// said once if the system refuses (nothing else changes).
+pub(crate) fn set_priority(
+    device: &ID3D12Device,
+    object: &impl windows::core::Interface,
+    priority: D3D12_RESIDENCY_PRIORITY,
+) {
+    use windows::core::Interface;
+    let (Ok(device), Ok(object)) = (device.cast::<ID3D12Device1>(), object.cast::<ID3D12Pageable>()) else {
+        return;
+    };
+    // SAFETY: a live heap or resource of the device's, one object and one priority.
+    if let Err(e) = unsafe { device.SetResidencyPriority(1, &Some(object), &priority) } {
+        static SAID: std::sync::Once = std::sync::Once::new();
+        SAID.call_once(|| tracing::warn!(%e, priority = priority.0, "a residency priority was refused"));
+    }
+}
+
+pub(crate) fn buffer_desc(size: u64) -> D3D12_RESOURCE_DESC {
+    D3D12_RESOURCE_DESC {
+        Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
+        Width: size,
+        Height: 1,
+        DepthOrArraySize: 1,
+        MipLevels: 1,
+        Format: DXGI_FORMAT_UNKNOWN,
+        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+        Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
+        Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+        ..Default::default()
+    }
+}
 
 /// A buffer of at least `size` bytes for one recording of a list: taken
 /// again from [`recycle`] (`VICTORY_BUFFER_POOL=1`) or made by `make`. Its
@@ -10501,10 +10502,6 @@ impl Host {
         if !publish {
             wait_sent();
         }
-        // The constant fills the card makes (`VICTORY_CARD_FILLS=1`), before
-        // anything below looks at the lists' steps by their index: a fill
-        // made as before after all is a step put among them here.
-        let mut card_copies = card_fills::gather(runs);
         next("submit: upscaling bookkeeping");
         // Upscalings these lists recorded, in submission order: the next
         // present tags the latest (frame generation).
@@ -10755,8 +10752,7 @@ impl Host {
             }
             // (None unless `VICTORY_PRELUDE_UPLOADS=1`.)
             let uploads = list.prelude_uploads(&mut batch);
-            let card_copies = if run_idx == 0 { std::mem::take(&mut card_copies) } else { Vec::new() };
-            if let Some(plan) = list.prepare_prelude(uploads, this_submission, card_copies) {
+            if let Some(plan) = list.prepare_prelude(uploads, this_submission) {
                 pending_preludes.push((run_idx, PreludeJob { list: *list, plan }));
             }
         }
@@ -12355,7 +12351,6 @@ impl HostList {
         &self,
         uploads: Vec<(crate::texture::PreludeUpload, bool)>,
         submission: u64,
-        card_fills: Vec<card_fills::Copy>,
     ) -> Option<PreludePlan> {
         const COPY_DEST: u32 = 0x400;
         const COPY_SOURCE: u32 = 0x800;
@@ -12372,7 +12367,6 @@ impl HostList {
             && states.is_empty()
             && detiles.is_empty()
             && aliased_prelude.is_empty()
-            && card_fills.is_empty()
         {
             return None;
         }
@@ -12479,7 +12473,6 @@ impl HostList {
             && uploads.is_empty()
             && detiles.is_empty()
             && aliasing.is_empty()
-            && card_fills.is_empty()
         {
             return None;
         }
@@ -12492,7 +12485,6 @@ impl HostList {
             detiles,
             _aliased: aliased_prelude,
             submission,
-            card_fills,
         })
     }
 
@@ -12517,8 +12509,6 @@ impl HostList {
         let record = |allocator: &ID3D12CommandAllocator, list: &ID3D12GraphicsCommandList, fresh: bool| unsafe {
             (if fresh { Ok(()) } else { allocator.Reset() }).and_then(|()| {
                 list.Reset(allocator, None)?;
-                // First, while every buffer is as the call found it (common).
-                card_fills::record(list, &plan.card_fills);
                 if !plan.aliasing.is_empty() {
                     crate::barstat::rb(list, &plan.aliasing);
                 }
@@ -14611,10 +14601,6 @@ impl Batch {
         let copied = shadow.update(from, to - from);
         let us = started.elapsed().as_micros() as u64;
         #[cfg(windows)]
-        if copied != 0 && crate::cardpool::in_front(from as u64, (to - from) as u64) {
-            crate::cardpool::front_refreshed(shadow, from, to, copied as u64);
-        }
-        #[cfg(windows)]
         crate::arena::mirror::refreshed(from, copied as u64, us);
         #[cfg(feature = "diagnostics")]
         crate::copystat::range(from, to - from, us, 0);
@@ -15151,36 +15137,6 @@ fn copy_mapped_now(dst: *mut u8, src: *const u8, len: usize, title_dst: bool) {
     }
     if len == 0 {
         return;
-    }
-    // Out of or into the card's memory (`crate::cardpool`): never through
-    // the kernel. That memory is the driver's mapping of the card's, ours
-    // and mapped whole, so a plain copy cannot fault there; a kernel copy to
-    // or from it is the suspect of stalls of every thread's address-space
-    // calls, 110-140 ms at a time, with the title's 1277 MiB pool there
-    // (the same heap left unused stalled nothing, 2026-12-01).
-    #[cfg(windows)]
-    if crate::cardpool::any() {
-        if crate::cardpool::holds(src as u64, len as u64) && !title_dst {
-            // SAFETY: the source lies whole in the card's memory (mapped);
-            // the destination is ours, as the caller says.
-            unsafe { std::ptr::copy(src, dst, len) };
-            return;
-        }
-        if title_dst && crate::cardpool::holds(dst as u64, len as u64) {
-            // The source (title memory, maybe unmapped in parts) through the
-            // kernel into a buffer of ours, then into the card's memory.
-            thread_local! {
-                static BETWEEN: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
-            }
-            BETWEEN.with_borrow_mut(|between| {
-                between.resize(len, 0);
-                copy_mapped_now(between.as_mut_ptr(), src, len, false);
-                // SAFETY: the destination lies whole in the card's memory
-                // (mapped); `between` holds `len` bytes.
-                unsafe { std::ptr::copy_nonoverlapping(between.as_ptr(), dst, len) };
-            });
-            return;
-        }
     }
     // A title destination that is not all mapped is left alone. Asking
     // Windows first (`VirtualQuery`) walks the page tables to the end of
@@ -16893,7 +16849,6 @@ impl Meter {
         crate::shadow::back_line(frames);
         submit_split_line(frames);
         fresh_open_line(frames);
-        card_fills::line(frames);
         crate::arena::mirror::line(frames);
         land_diff::line(frames);
         crate::mesh_rest::line(frames);
@@ -16929,13 +16884,6 @@ impl Meter {
                 [0, 1, 2].map(|i| crate::texture::DETILED[i].swap(0, Ordering::Relaxed) as f64 / frames);
             let [card_textures, card_dispatches, card_bytes, card_us, card_made, card_refused] =
                 std::array::from_fn::<f64, 6, _>(|i| crate::gpudetile::STATS[i].swap(0, Ordering::Relaxed) as f64 / frames);
-            let [in_card, in_card_refused, in_card_detiled] =
-                [0, 1, 2].map(|i| crate::texture::CARD_TEXTURES[i].swap(0, Ordering::Relaxed) as f64 / frames);
-            if in_card + in_card_refused + in_card_detiled > 0.0 {
-                tracing::info!(
-                    "textures in the card's memory per frame (crate::cardpool): {in_card:.1} made to be detiled on the card where                      they lie, {in_card_refused:.1} read on the PC after all, {in_card_detiled:.1} detiled on a writer's notice"
-                );
-            }
             let modes: Vec<String> = crate::texture::BY_MODE
                 .iter()
                 .enumerate()

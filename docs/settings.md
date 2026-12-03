@@ -186,7 +186,7 @@ some places unlit. They make up for what ray tracing would have provided.
 
 ### MEMORY
 
-This fork's memory model (card pools, pool mirror and the rest) has no rows in
+This fork's memory model (pool mirror, heap hooks and the rest) has no rows in
 the menu: see [docs/memory.md](memory.md) to turn its parts off.
 
 | Setting | Options | Default | What it does | Performance |

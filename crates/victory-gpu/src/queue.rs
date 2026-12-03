@@ -784,12 +784,6 @@ extern "system" fn release(this: This) -> u32 {
 /// Runs the lists' host lists and waits for them (decision 0007). A queue
 /// that waits for a fence keeps them until the fence is reached.
 extern "system" fn execute(this: This, count: u32, lists: *const This) {
-    // What the title's CPU stored into the card's memory mapped for it
-    // (`crate::cardpool`, write-combined) is out before its lists run.
-    #[cfg(windows)]
-    if crate::cardpool::any() {
-        std::sync::atomic::fence(std::sync::atomic::Ordering::SeqCst);
-    }
     if lists.is_null() {
         return;
     }

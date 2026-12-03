@@ -29,8 +29,6 @@ mod capture;
 mod spin;
 #[cfg(windows)]
 mod cardmeter;
-#[cfg(windows)]
-pub mod cardpool;
 pub mod memory_model;
 #[cfg(windows)]
 mod arena;

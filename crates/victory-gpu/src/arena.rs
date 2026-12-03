@@ -192,8 +192,8 @@ fn wrote_by(at: usize, len: usize, by: &'static std::panic::Location<'static>) {
     // raised below then finds them among the ones its submission sends
     // (`mirror`'s notes).
     mirror::wrote(at, len);
-    // (Every channel comes through here: the card's memory's notices too.)
-    crate::cardpool::card_written(at as u64, len as u64);
+    // (Every channel comes through here: the mirror's texture notices too.)
+    mirror::card_written(at as u64, len as u64);
     let Some((at, len)) = part(at, len) else {
         return;
     };

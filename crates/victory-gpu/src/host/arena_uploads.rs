@@ -25,7 +25,7 @@
 //! before. The list here is retired behind its submission and taken again
 //! only after that has run.
 //!
-//! The textures' count of notices (`crate::cardpool`'s `card_generation`) is
+//! The textures' count of notices (`crate::arena::mirror`'s `card_generation`) is
 //! raised when a notice comes, so a texture a list's steps look at finds it
 //! changed in the same submission; and once more here for what is sent, so
 //! one that looked between this and a notice that came meanwhile (its
@@ -122,7 +122,7 @@ pub(super) fn send(host: &Host, first: &HostList) -> Option<ID3D12CommandList> {
     // (See the module's notes: a texture that looked since the notice is
     // detiled again.)
     for c in &copies {
-        crate::cardpool::card_written(c.5 as u64, c.4);
+        crate::arena::mirror::card_written(c.5 as u64, c.4);
     }
     Some(list)
 }

@@ -240,10 +240,7 @@ def prepare(cfg: dict) -> tuple[list[str], dict]:
     write_settings(cfg)
     cmd = ["systemd-run", "--user", "--scope", "-q", "-p", f"MemoryMax={cfg['memory_max_gb']}G", "-p", "MemorySwapMax=0",
            "wine", cfg["runtime"], "play", wine_path(cfg["game_exe"]), "--dlss", "off", "--no-framegen-ready",
-           "--set", "VICTORY_SKIP_BINK=1",
-           # Card pools (resizable BAR) cannot be made under Wine here (the card's memory maps above the title's
-           # window); the game runs on without them, as every benchmark did. Log only, no message box.
-           "--set", "VICTORY_CARD_POOLS_POPUP=0"]
+           "--set", "VICTORY_SKIP_BINK=1"]
     for line in cfg.get("extra_sets", "").splitlines():
         if "=" in line.strip():
             cmd += ["--set", line.strip()]

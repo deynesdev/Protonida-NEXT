@@ -54,7 +54,6 @@ Where the time goes (Series S + DLSS): **CPU "preparing" ~38-42 ms** (host copie
 **Known problems**
 - Not yet 30 fps. Frame pacing is CPU-bound.
 - Textures pop in for the first moments after launch (VRAM pressure, not shaders): [docs/linux/popin-at-launch.md](docs/linux/popin-at-launch.md).
-- The "card pools" memory mode (resizable-BAR mapped VRAM) cannot be used under Wine here: with a patched Wine it lost the GPU device in 2 of 2 runs. The game runs without it.
 - Frame generation is not available under Wine (the launcher passes `--no-framegen-ready`).
 - The game waits at its title screen for Enter on first start.
 - PlayStation button icons are **not** drawn yet (the game ships Xbox prompts; see the [roadmap](#roadmap)).
@@ -235,7 +234,7 @@ Streamline cannot see the NVIDIA GPU unless DXVK's nvapi layer and NVIDIA's NGX 
 The title maps its memory in 64 KiB pages, one Wine view each (~29,000). Stock `wineserver` scans every view of the process on each map and unmap (about 1 ms a call) and the game waits on it. The patch indexes views in a red-black tree keyed by address: CPU preparing per frame 950 ms → 74 ms, wineserver CPU 0.85 → 0.05 core (RTX 4050 Laptop, Wine 11.21, 2026-11-29). It is a patch to Wine, under Wine's LGPL-2.1-or-later.
 
 ### Measured and rejected
-Negative results matter as much as wins. Tried, measured and left out: barrier narrowing, guard-hot hysteresis, card pools under a patched Wine (device lost), the placed map alone (no gain beyond noise), and reordering block-fate sweeps. The headline: **the GPU is not the bottleneck; CPU-side memory work is.**
+Negative results matter as much as wins. Tried, measured and left out: barrier narrowing, guard-hot hysteresis, a placed Vulkan memory map in a patched Wine (no gain beyond noise), and reordering block-fate sweeps. The headline: **the GPU is not the bottleneck; CPU-side memory work is.**
 
 ## Roadmap
 

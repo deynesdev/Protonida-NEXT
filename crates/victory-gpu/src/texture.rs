@@ -102,12 +102,11 @@ pub(crate) struct Staging {
     /// (and the levels' mask and the pattern tables after them), and this
     /// what the card detiles them into and the list copies from.
     gpu: Option<Gpu>,
-    /// The texture's memory lies in the card's memory mapped for the CPU
-    /// (`crate::cardpool`): the card's address of it. The card reads the
+    /// The texture's memory lies in the arena or pool mirrored on the card
+    /// (`crate::arena::mirror`): the card's address of it. The card reads the
     /// tiled bytes there itself (`crate::gpudetile`, its source in place);
-    /// the PC never reads them (~540 ns a load there) and asks no write
-    /// watch (the driver's mapping takes none): the writers' notices say
-    /// when it changed ([`Staging::card_seen`], `cardpool::card_generation`).
+    /// the writers' notices say when it changed ([`Staging::card_seen`],
+    /// `crate::arena::mirror::card_generation`).
     card: Option<u64>,
     /// The write notices' count over the memory when it was last detiled
     /// ([`Staging::card`]; `u64::MAX`: never).
@@ -131,11 +130,6 @@ struct Gpu {
     /// staging buffer holds when the submission runs).
     recorded: std::sync::atomic::AtomicU64,
 }
-
-/// Textures in the card's memory (`crate::cardpool`), since the last line:
-/// made to be detiled on the card from where they lie, made to be read on the
-/// PC after all (no way to detile them on the card), detiled on a notice.
-pub(crate) static CARD_TEXTURES: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
 
 /// Device-local buffers of [`Gpu::linear`] nothing holds, by size.
 static SPARE_LINEAR: Mutex<(std::collections::BTreeMap<u64, Vec<SpareLinear>>, u64)> =
@@ -184,10 +178,9 @@ fn linear_buffer(host: &crate::host::Host, total: u64) -> Option<(ID3D12Resource
         Some(SpareLinear(buffer)) => Some((buffer, size)),
         None => host.uav_buffer(size).map(|b| {
             // Made again from the staging buffer at need: the first to go if
-            // the card's memory runs short, before the card pools' heaps the
-            // CPU maps (`crate::cardpool`).
+            // the card's memory runs short.
             #[cfg(windows)]
-            crate::cardpool::set_priority(&host.device, &b, windows::Win32::Graphics::Direct3D12::D3D12_RESIDENCY_PRIORITY_LOW);
+            crate::host::set_priority(&host.device, &b, windows::Win32::Graphics::Direct3D12::D3D12_RESIDENCY_PRIORITY_LOW);
             (b, size)
         }),
     }
@@ -2533,21 +2526,17 @@ impl Staging {
                 self.pool_asked.store(asked, Relaxed);
                 if written {
                     crate::arena::mirror::wrote_cpu(start, size);
-                    crate::cardpool::card_written(start as u64, size as u64);
+                    crate::arena::mirror::card_written(start as u64, size as u64);
                 }
             }
-            let now = crate::cardpool::card_generation(start as u64, size as u64);
+            let now = crate::arena::mirror::card_generation(start as u64, size as u64);
             let seen = self.card_seen.load(Relaxed);
             if !exact && seen != u64::MAX && now <= seen {
                 return 0;
             }
             self.card_seen.store(now, Relaxed);
-            // (Or in the arena mirrored on the card, `crate::arena::mirror`,
-            // whose notices are counted the same way.)
             if crate::arena::mirror::holds(start as u64, size as u64) {
                 crate::arena::mirror::detiled();
-            } else {
-                CARD_TEXTURES[2].fetch_add(1, Relaxed);
             }
             self.detile(&[]);
             return size;
@@ -3491,39 +3480,30 @@ fn staging(resource: This, copy: &crate::resource::HostTexture, first: u32) -> O
     // subresource can be detiled so, and the buffer they write. Only full
     // textures starting at mip 0 use the GPU path so `footprints` matches
     // `0..mips` per slice and the upload buffer begins at GPU offset 0.
-    // In the card's memory (`crate::cardpool`): detiled on the card from where
-    // it lies, whatever `VICTORY_GPU_DETILE` says.
     #[cfg(windows)]
     crate::arena::mirror::made_over(true, memory as u64, layout.size);
+    // In the arena mirrored on the card (`crate::arena::mirror`): detiled on
+    // the card from the mirror when the card's way can take the texture at
+    // all (else read on the PC as before).
     #[cfg(windows)]
-    let card = if crate::cardpool::in_front(memory as u64, layout.size) {
-        crate::cardpool::placed_in_front(memory as u64, layout.size).map(|p| p.gpu)
+    let card = if first == 0
+        && level0 == 0
+        && crate::arena::mirror::textures_at(memory as u64)
+        // (Not one the card writes, a render target, depth or unordered
+        // access: what it renders would be detiled over from the mirror.)
+        && (d.Flags.0
+            & (D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET.0
+                | D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL.0
+                | D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS.0))
+            == 0
+        && crate::gpudetile::detiler().is_some()
+    {
+        crate::arena::mirror::texture(memory as u64, layout.size)
     } else {
         None
     };
-    // In the arena mirrored on the card (`crate::arena::mirror`): detiled on
-    // the card from the mirror, as from the card's memory, when the card's
-    // way can take the texture at all (else read on the PC as before).
-    #[cfg(windows)]
-    let (card, mirrored) = match card {
-        None if first == 0
-            && level0 == 0
-            && crate::arena::mirror::textures_at(memory as u64)
-            // (Not one the card writes, a render target, depth or unordered
-            // access: what it renders would be detiled over from the mirror.)
-            && (d.Flags.0
-                & (D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET.0
-                    | D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL.0
-                    | D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS.0))
-                == 0
-            && crate::gpudetile::detiler().is_some() => {
-            let gpu = crate::arena::mirror::texture(memory as u64, layout.size);
-            (gpu, gpu.is_some())
-        }
-        card => (card, false),
-    };
     #[cfg(not(windows))]
-    let (card, mirrored): (Option<u64>, bool) = (None, false);
+    let card: Option<u64> = None;
     let gpu = if first == 0 && level0 == 0 && (crate::gpudetile::on() || card.is_some()) && crate::gpudetile::detiler().is_some() {
         let raw = crate::gpudetile::raw_layout(&layout);
         let jobs = crate::gpudetile::jobs(&layout, &footprints, &rows, mips, &raw);
@@ -3541,20 +3521,12 @@ fn staging(resource: This, copy: &crate::resource::HostTexture, first: u32) -> O
     } else {
         None
     };
-    // (Not detiled on the card after all: read on the PC, slowly, as any.)
+    // (Not detiled on the card after all: read on the PC, as any.)
     if card.is_some() && gpu.is_none() {
         #[cfg(windows)]
-        if mirrored {
-            crate::arena::mirror::refused(crate::arena::mirror::Refused::NoDetile);
-        }
-        if !mirrored {
-            CARD_TEXTURES[1].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        }
+        crate::arena::mirror::refused(crate::arena::mirror::Refused::NoDetile);
     }
     let card = card.filter(|_| gpu.is_some());
-    if card.is_some() && !mirrored {
-        CARD_TEXTURES[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    }
     let upload_bytes = gpu.as_ref().map_or(total, |g| g.raw.bytes);
     let pooled_piece = if gpu.is_some() { None } else { crate::pool::staging(host, upload_bytes) };
     let (piece, buffer, base, data) = match pooled_piece {

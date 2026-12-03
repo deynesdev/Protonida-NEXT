@@ -3792,7 +3792,7 @@ fn guard_parts(start: usize, end: usize) -> Option<Vec<(usize, u16)>> {
     // its writers tell it (the arena's writers, our own landings). The heaps
     // keep theirs: their records are found by them (without, the frame
     // broke and the heaps' sweep took 1.4 s a frame).
-    if left_unguarded(no_guards(), || in_heaps(start, end), || in_card_pools(start, end)) {
+    if left_unguarded(no_guards(), || in_heaps(start, end)) {
         return Some(Vec::new());
     }
     // (Blocks written through our view by the heap hooks are told first.)
@@ -4049,22 +4049,11 @@ pub(crate) fn no_guards() -> bool {
     *ON.get_or_init(|| std::env::var_os("VICTORY_NO_GUARDS").is_some_and(|v| v == "1"))
 }
 
-/// Whether `[start, end)` touches the card pools' reservation (its lead and
-/// back are copies in the PC's memory that only the guards keep up to date:
-/// without them, with `VICTORY_NO_GUARDS`, the frame broke, 2026-12-01).
-fn in_card_pools(start: usize, end: usize) -> bool {
-    #[cfg(windows)]
-    return crate::cardpool::in_reservation(start as u64, (end - start) as u64);
-    #[cfg(not(windows))]
-    return false;
-}
-
 /// Whether view memory is left unguarded ([`guard_parts`]): with
-/// `VICTORY_NO_GUARDS` (`no_guards`), unless it touches a heap of descriptors
-/// or the card pools' reservation, which keep theirs. The two are asked in
-/// that order, and only with the switch on.
-fn left_unguarded(no_guards: bool, in_heaps: impl FnOnce() -> bool, in_card_pools: impl FnOnce() -> bool) -> bool {
-    no_guards && !in_heaps() && !in_card_pools()
+/// `VICTORY_NO_GUARDS` (`no_guards`), unless it touches a heap of descriptors,
+/// which keeps its guards. Asked only with the switch on.
+fn left_unguarded(no_guards: bool, in_heaps: impl FnOnce() -> bool) -> bool {
+    no_guards && !in_heaps()
 }
 
 /// Whether `[start, end)` touches a heap of descriptors: a placed
@@ -8442,16 +8431,14 @@ mod guard_choice_tests {
     use super::{BLOCK, left_unguarded, meets_heap, views_of_block};
 
     #[test]
-    fn without_guards_only_the_heaps_and_the_card_pools_keep_theirs() {
+    fn without_guards_only_the_heaps_keep_theirs() {
         let never = || -> bool { panic!("asked with the guards on") };
         // the guards on: nothing else is asked
-        assert!(!left_unguarded(false, never, never));
-        // off: memory that is neither
-        assert!(left_unguarded(true, || false, || false));
-        // a heap of descriptors keeps its guards, and the card pools are not asked
-        assert!(!left_unguarded(true, || true, never));
-        // the card pools' reservation keeps its guards
-        assert!(!left_unguarded(true, || false, || true));
+        assert!(!left_unguarded(false, never));
+        // off: memory outside a heap of descriptors
+        assert!(left_unguarded(true, || false));
+        // a heap of descriptors keeps its guards
+        assert!(!left_unguarded(true, || true));
     }
 
     #[test]
