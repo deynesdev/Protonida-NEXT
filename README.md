@@ -44,7 +44,7 @@ One machine: **Fedora 44** (Linux 7.2), Ryzen 5 7535HS, 30 GB RAM, **RTX 4050 La
 | Setting | Frame time | fps | Picture |
 |---|---|---|---|
 | Series S, 720p, no DLSS *(v0.4.0, shaders preloaded, 3 runs)* | 64-74 ms p50 | 13.5-15.6 | clean, soft |
-| **Series S, 540p → 1080p, DLSS Performance** *(launcher default)* | **56-64 ms** | **16-18** | clean, a little crisper |
+| **Series S, 540p → 1080p, DLSS Performance** *(launcher default; v0.4.0, preloaded, 2 runs)* | **60.5-62.3 ms** | **16.1-16.5** | clean, a little crisper (2026-12-02: 59.8 and 63.7 ms: unchanged) |
 | Series X, 1080p-1440p, no DLSS | 117 ms | 8.6 | sharpest that still runs |
 | Series X + DLSS Quality *(2026-12-03, 7 runs, before the 0.4.0 version bump)* | 105-305 ms p50 | 3-9.5 | starts and runs; no corrupted textures in any screenshot (2026-12-02: rainbow textures); **one device loss in 7 runs** and a 3 fps run: it sits at the 6 GB limit, avoid for play |
 | Any ray tracing | seconds per frame | 0.2-2 | broken picture; unplayable |
