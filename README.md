@@ -43,10 +43,10 @@ One machine: **Fedora 44** (Linux 7.2), Ryzen 5 7535HS, 30 GB RAM, **RTX 4050 La
 
 | Setting | Frame time | fps | Picture |
 |---|---|---|---|
-| Series S, 720p, no DLSS | 66 ms p50 | ~15 | clean, soft |
-| **Series S, 540p → 1080p, DLSS Performance** *(launcher default)* | **56-64 ms** | **16-18** | clean, a little crisper |
+| Series S, 720p, no DLSS *(v0.4.0, shaders preloaded, 3 runs)* | 64-74 ms p50 | 13.5-15.6 | clean, soft |
+| **Series S, 540p → 1080p, DLSS Performance** *(launcher default; v0.4.0, preloaded, 2 runs)* | **60.5-62.3 ms** | **16.1-16.5** | clean, a little crisper (2026-12-02: 59.8 and 63.7 ms: unchanged) |
 | Series X, 1080p-1440p, no DLSS | 117 ms | 8.6 | sharpest that still runs |
-| Series X + DLSS | slower | ~7 | **textures corrupt**; avoid |
+| Series X + DLSS Quality *(2026-12-03, 7 runs, before the 0.4.0 version bump)* | 105-305 ms p50 | 3-9.5 | starts and runs; no corrupted textures in any screenshot (2026-12-02: rainbow textures); **one device loss in 7 runs** and a 3 fps run: it sits at the 6 GB limit, avoid for play |
 | Any ray tracing | seconds per frame | 0.2-2 | broken picture; unplayable |
 
 Where the time goes (Series S + DLSS): **CPU "preparing" ~38-42 ms** (host copies ~18 ms), **copy-back 11-24 ms**, **GPU only 0.4-4 ms**. The GPU is nearly idle: the remaining gap to 30 fps is CPU-side memory work, and that is where the next work goes. Full table and screenshots: [docs/linux/settings-sweep.md](docs/linux/settings-sweep.md). The launcher check: [docs/linux/launcher-best-check.md](docs/linux/launcher-best-check.md).
@@ -219,7 +219,7 @@ DualShock 4 and DualSense (and the DS4 wireless adapter) are read directly from 
 | about 1 fps, wineserver at 80 % CPU | a stock `wineserver` is running; `readlink /proc/$(pgrep -x wineserver)/exe` must show the patched one |
 | DLSS row greyed out | step 8 files missing |
 | Crash at a compute shader on start | `vkd3d-proton` 3.1: use `71cae09` or newer (step 5) |
-| Device lost after minutes | VRAM full on 6 GB cards: close other GPU programs; avoid Series X + DLSS |
+| Device lost after minutes | VRAM full on 6 GB cards: close other GPU programs; Series X + DLSS peaks at ~5.8 GB of the 6 GB and lost the device once in 7 runs |
 
 More: [docs/troubleshooting.md](docs/troubleshooting.md) and [docs/linux-proton.md](docs/linux-proton.md) (the upstream's own Linux notes).
 
@@ -242,7 +242,14 @@ Negative results matter as much as wins. Tried, measured and left out: barrier n
 - [ ] **PlayStation button icons** (✕ ○ □ △) instead of Xbox prompts, by redrawing the title's icon movie.
 - [ ] Verify and document DualShock 4 / DualSense over Bluetooth in a real play session.
 - [ ] A prebuilt Linux release (build script and checksums).
-- [ ] Series X + DLSS texture corruption.
+- [x] Series X + DLSS texture corruption: not seen after the 2026-12-03 SandBar merge (7 runs, [details](docs/linux/merge-2026-12-03.md)); still slow and not stable on 6 GB.
+
+## Versioning and releases
+
+- **Versions are SemVer, tagged `vMAJOR.MINOR.PATCH`** (for example `v0.4.0`): PATCH for fixes, MINOR for new features or a merge of upstream VIctory-SandBar, MAJOR when the Linux setup or settings change incompatibly. The workspace version in `Cargo.toml` is the tag's number, so the binary reports the version of the release it belongs to. No date tags.
+- **A release is the tested binary.** Build it from the tagged commit, run the checks below on that build, and package it (`victory.exe`, the DXC pair, launcher, wineserver patch, notes and a SHA-256 file). Nothing from the game and no NVIDIA SDK goes in.
+- **A good update is pushed to git automatically.** An update counts as good when all of these hold on the final tree: it builds (release, `x86_64-pc-windows-gnullvm`), clippy is clean, the new and touched tests pass, a Series S run in the open world has no device loss and no slowdown beyond noise against the last release, and the save was restored identical after the run. Then it is pushed to a branch and opened as a pull request; `main` and the release tag follow once CI is green. A change that fails any of these is not pushed; the reason goes in the commit notes or `docs/linux`.
+- **Numbers in this README come from runs on the tree that is released**, with the run count named. A result that varied between runs is written as a range, with failures counted (Series X + DLSS is an example), and never as its best run.
 
 ## Contributing
 

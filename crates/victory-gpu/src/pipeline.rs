@@ -1313,7 +1313,8 @@ pub(crate) fn library_removal_note() -> String {
 /// early, in `dir` (a folder of the cache) across runs.
 #[cfg(windows)]
 pub fn use_pipeline_cache(dir: std::path::PathBuf) {
-    library::use_pipeline_cache(dir);
+    // A title can change the working directory after the cache is configured.
+    library::use_pipeline_cache(std::path::absolute(&dir).unwrap_or(dir));
 }
 
 /// Saves the pipeline cache now if anything was added (at the end of a

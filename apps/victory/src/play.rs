@@ -4,7 +4,7 @@
 //! there is to start.
 //!
 //! Nothing is written beside the program or into the title's folder: the
-//! settings the F1 menu saves (`victory-settings.txt`), the logs and NVIDIA's
+//! settings the F1 menu saves (`sandbar-settings.txt`), the logs and NVIDIA's
 //! files are kept under `%LOCALAPPDATA%\victory`, where the caches and the
 //! saves already are.
 //!
@@ -239,6 +239,7 @@ const SETTINGS: &[(&str, &str)] = &[
 /// passed over for the one with the most memory.
 const KEPT: &[&str] = &[
     "VICTORY_HOME",
+    "VICTORY_KEEP_OLD_SHADERS",
     "VICTORY_ADAPTER",
     "VICTORY_CONFIG",
     "VICTORY_GAME_DIR",
@@ -415,7 +416,11 @@ pub(crate) fn clear_stale_shaders(named_cache: bool) {
 /// deleted; the mark then names `id`.
 fn clear_stale_in(cache: &Path, id: &str) -> std::io::Result<Option<u64>> {
     let mark = cache.join(TRANSLATOR_MARK);
-    let old = std::fs::read_to_string(&mark).ok();
+    let old = match std::fs::read(&mark) {
+        Ok(bytes) => String::from_utf8(bytes).ok(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
     if old.as_deref().map(str::trim) == Some(id) {
         return Ok(None);
     }
@@ -556,12 +561,12 @@ fn home() -> Result<PathBuf> {
     Ok(PathBuf::from(base).join("victory"))
 }
 
-/// `victory pads`: the pad settings `victory-settings.txt` holds (`VICTORY_PAD_BUTTONS`,
+/// `victory pads`: the pad settings `sandbar-settings.txt` holds (`VICTORY_PAD_BUTTONS`,
 /// `VICTORY_GENERIC_PADS`, `VICTORY_DUALSENSE`) put into the environment, as a start puts them,
 /// so it shows what the game will read. One already in the environment is kept.
 pub fn pad_settings() {
     let Ok(home) = home() else { return };
-    let text = std::fs::read_to_string(home.join("victory-settings.txt")).unwrap_or_default();
+    let text = std::fs::read_to_string(home.join("sandbar-settings.txt")).unwrap_or_default();
     // The last line of a setting wins, as at a start.
     for (k, v) in parse_menu(&text).into_iter().rev() {
         let pads = k.starts_with("VICTORY_PAD_") || k == "VICTORY_GENERIC_PADS" || k == "VICTORY_DUALSENSE";
@@ -1311,7 +1316,7 @@ pub(crate) fn prepare(o: &Play) -> Result<Ready> {
 
     let home = home()?;
     std::fs::create_dir_all(&home).with_context(|| format!("creating {}", home.display()))?;
-    let menu_file = home.join("victory-settings.txt");
+    let menu_file = home.join("sandbar-settings.txt");
     let mut menu = parse_menu(&std::fs::read_to_string(&menu_file).unwrap_or_default());
     // Safe start: Shift held while starting leaves the saved picture choices out of this
     // start (the file is not changed), so a choice the PC cannot run (4K with hardware
@@ -1476,7 +1481,7 @@ pub(crate) fn apply_defaults() {
     }
     use clap::Parser;
     let Ok(home) = home() else { return };
-    let menu = parse_menu(&std::fs::read_to_string(home.join("victory-settings.txt")).unwrap_or_default());
+    let menu = parse_menu(&std::fs::read_to_string(home.join("sandbar-settings.txt")).unwrap_or_default());
     let (s, _) = settings(&Plain::parse_from(["play"]).play, &menu, None);
     // SAFETY: before anything else is set up: no other thread of ours runs yet.
     unsafe {
@@ -1730,6 +1735,8 @@ mod tests {
         for name in ["VICTORY_HOME", "VICTORY_Home", "VICTORY_CACHE_DIR", "VICTORY_DATA_DIR"] {
             assert!(!stale_switch(name), "{name}");
         }
+        assert!(!stale_switch("VICTORY_KEEP_OLD_SHADERS"));
+        assert!(!stale_switch("Victory_Keep_Old_Shaders"));
         assert!(stale_switch("VICTORY_PRELOAD"));
         assert!(stale_switch("VICTORY_LOG_FILE"));
     }

@@ -18,6 +18,10 @@ const MAX_ENCODED_RUN: usize = 512;
 
 const ALLOWED_EXTENSIONS: &[&str] = &[
     "rs", "toml", "md", "txt", "lock", "yml", "yaml", "json", "hlsl", "hlsli", "ps1", "cmd", "sh", "py",
+    // Text sources we wrote for the Linux port (v0.4.0): the wineserver patch, the
+    // desktop launcher entry and the wake-race stress test. All still pass the
+    // size, binary-signature and encoded-run checks below.
+    "patch", "desktop", "c",
 ];
 const ALLOWED_NAMES: &[&str] = &[
     ".gitignore",
