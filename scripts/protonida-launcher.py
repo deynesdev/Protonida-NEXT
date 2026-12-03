@@ -400,7 +400,7 @@ entry:focus-within, dropdown > button:focus, button:focus-visible {{ outline: {t
 checkbutton check {{ border-radius: {t['r_mark']}px; min-width: {t['s16']}px; min-height: {t['s16']}px; background: {t['fill2']}; border: {t['w_line']}px solid {t['line2']}; }}
 checkbutton check:checked {{ background: {t['accent']}; border-color: {t['accent']}; color: {t['accent_on']}; }}
 progressbar trough {{ background: {t['fill2']}; min-height: {t['s8']}px; border-radius: {t['r_pill']}px; border: none; }}
-progressbar progress {{ background: {t['accent']}; min-height: {t['s8']}px; border-radius: {t['r_pill']}px; border: none; }}
+progressbar progress {{ margin: 0; background: {t['accent']}; min-width: 0; min-height: {t['s8']}px; border-radius: {t['r_pill']}px; border: none; }}
 popover contents {{ background: {t['ground']}; border: {t['w_line']}px solid {t['line2']}; border-radius: {t['r_panel']}px; }}
 popover modelbutton, popover row {{ border-radius: {t['r_mark']}px; }}
 tooltip {{ border-radius: {t['r_pill']}px; }}
@@ -497,6 +497,96 @@ def draw_scene(cr, w: float, h: float) -> None:
     palm(w * 0.905, h * 1.02, h * 0.40, w * 0.02)
 
 
+SHADER_LINE = re.compile(r"(\d+) shaders in the cache, file (\d+) of (\d+) \((\d+) %, (\d+) % of bytes\), (\d+) s")
+LIBRARY_LINE = re.compile(r"(\d+) of (\d+) in the library, (\d+) s")
+WARM_LINE = re.compile(r"^\s*(\d+) of (\d+), (\d+) s\s*$")
+DONE_LINE = re.compile(r"Shaders preloaded in ([\d.]+) min")
+
+
+def parse_progress(line: str):
+    """What a preload line says, as (step, fraction, seconds, detail), or None.
+
+    The runtime prints two kinds: translating the title's shaders (step 1, by bytes read) and making
+    pipelines (step 2, `n of total`). Lines are `println!`ed in apps/victory/src/translate.rs and warm.rs."""
+    m = SHADER_LINE.search(line)
+    if m:
+        n, f, total, _pct, bytes_pct, secs = (int(g) for g in m.groups())
+        return 1, min(bytes_pct / 100, 1.0), secs, f"{n:,} shaders made, file {f} of {total:,}"
+    m = LIBRARY_LINE.search(line) or WARM_LINE.search(line)
+    if m:
+        n, total, secs = (int(g) for g in m.groups())
+        return 2, min(n / max(total, 1), 1.0), secs, f"{n:,} of {total:,} pipelines"
+    return None
+
+
+def time_left(fraction: float, secs: float) -> str:
+    """A rough 'time left' for the current step from how long its share took; '' until there is enough to go on."""
+    if fraction < 0.03 or secs < 20:
+        return ""
+    left = secs * (1 - fraction) / fraction
+    if left < 60:
+        return "less than a minute left"
+    return f"about {round(left / 60)} min left"
+
+
+def progress_text(step: int, fraction: float, secs: float, detail: str) -> str:
+    name = "Shaders" if step == 1 else "Pipelines"
+    parts = [f"Step {step} of 2 · {name} {fraction * 100:.0f} %", detail, time_left(fraction, secs)]
+    return " · ".join(p for p in parts if p)
+
+
+def cache_report(path: str) -> dict:
+    """Size of the shader cache folder, by top-level folder, and when anything in it last changed."""
+    sizes: dict = {}
+    newest = 0.0
+    try:
+        entries = list(Path(path).iterdir())
+    except OSError:
+        return {"sizes": {}, "total": 0, "newest": 0.0}
+    for entry in entries:
+        total = 0
+        files = [entry] if entry.is_file() else [Path(d) / f for d, _, fs in os.walk(entry) for f in fs]
+        for f in files:
+            try:
+                st = f.lstat()
+            except OSError:
+                continue
+            total += st.st_size
+            newest = max(newest, st.st_mtime)
+        sizes[entry.name] = total
+    return {"sizes": sizes, "total": sum(sizes.values()), "newest": newest}
+
+
+def clear_cache(cfg: dict) -> tuple:
+    """Runs the runtime's own `clear-shaders` (it deletes the translated shaders and the pipelines made of them, and
+    keeps the translated title, saves and settings). Returns (ok, its last relevant line)."""
+    why = preflight(cfg)
+    if why:
+        return False, why
+    import tempfile
+    _cmd, env = prepare(cfg, "play")
+    # Into a file, not a pipe: Wine's background server inherits a pipe and would keep it open after the command ends.
+    with tempfile.TemporaryFile("w+") as out:
+        done = subprocess.run(["wine", cfg["runtime"], "clear-shaders"], env=env, stdout=out, stderr=subprocess.STDOUT, timeout=300)
+        out.seek(0)
+        lines = [l for l in out.read().splitlines() if "cleared" in l.lower() or "freed" in l.lower() or "error" in l.lower()]
+    return done.returncode == 0, (lines[-1] if lines else f"exit {done.returncode}")
+
+
+def self_test() -> int:
+    """`--self-test`: the progress parser against the lines the runtime's own tests print."""
+    got = parse_progress("25000 shaders in the cache, file 812 of 2410 (33 %, 41 % of bytes), 173 s")
+    assert got == (1, 0.41, 173, "25,000 shaders made, file 812 of 2,410"), got
+    assert parse_progress("4000 of 12000 in the library, 90 s")[:3] == (2, 4000 / 12000, 90)
+    assert parse_progress("2000 of 8000, 45 s")[:3] == (2, 0.25, 45)
+    assert parse_progress("warm-up      3000 shaders so far, 20 s") is None
+    assert parse_progress("INFO vkd3d: 5 of 10 something else") is None
+    assert time_left(0.5, 600) == "about 10 min left" and time_left(0.01, 600) == "" and time_left(0.99, 600) == "less than a minute left"
+    assert DONE_LINE.search("Shaders preloaded in 21.4 min. Starting the game.").group(1) == "21.4"
+    print("self-test ok")
+    return 0
+
+
 def preset_summary(cfg: dict) -> str:
     """One line for the Play page: what a start would run, from the settings on the Graphics page."""
     def label(key: str) -> str:
@@ -575,6 +665,7 @@ def run_gui() -> None:
             self.proc = None
             self.applying = False
             self.pulse_id = 0
+            self.mode, self.recorded, self.began, self.cache_total = None, False, 0.0, 0
             Gtk.Settings.get_default().set_property("gtk-application-prefer-dark-theme", True)
             provider = Gtk.CssProvider()
             provider.load_from_string(build_css())
@@ -600,7 +691,7 @@ def run_gui() -> None:
             self.nav = {}
             first = None
             for name, icon, tip in (("play", "input-gaming-symbolic", "Play"), ("graphics", "view-grid-symbolic", "Graphics"),
-                                    ("paths", "preferences-system-symbolic", "Paths"), ("log", "utilities-terminal-symbolic", "Log")):
+                                    ("shaders", "drive-harddisk-symbolic", "Shaders"), ("paths", "preferences-system-symbolic", "Paths"), ("log", "utilities-terminal-symbolic", "Log")):
                 b = icon_button(icon, tip, lambda btn, n=name: self.on_nav(n, btn), toggle=True)
                 if first is None:
                     first = b
@@ -609,7 +700,6 @@ def run_gui() -> None:
                 rail.append(b)
                 self.nav[name] = b
             rail.append(Gtk.Box(vexpand=True))
-            rail.append(icon_button("view-refresh-symbolic", "Make every shader now (about 20 minutes)", self.on_preload))
             ui.append(rail)
 
             main = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True)
@@ -640,7 +730,7 @@ def run_gui() -> None:
             hero = css_class(Gtk.Label(label="PROTONIDA", xalign=0), "hero")
             self.summary = css_class(Gtk.Label(label="", xalign=0, wrap=True), "lead")
             blurb = css_class(Gtk.Label(label="Vice City, the keys and the neon, on this laptop.\nSettings apply on the next start; shaders are made once and kept.", xalign=0, wrap=True, max_width_chars=46), "secondary")
-            self.status = css_class(Gtk.Label(label="Ready.", xalign=0, wrap=True), "caption")
+            self.status = css_class(Gtk.Label(label="Ready.", xalign=0, wrap=True), "secondary")
             self.progress = Gtk.ProgressBar(visible=False, hexpand=False)
             self.progress.set_size_request(320, -1)
             self.progress.set_halign(Gtk.Align.START)
@@ -697,6 +787,34 @@ def run_gui() -> None:
             self.stack.add_titled(page(gbuttons, group_label("Graphics"), card(grid, note_label, gfoot),
                                        group_label("Extra --set switches (VAR=value per line)"), self.extra), "graphics", "Graphics")
 
+            # Shaders: what the cache holds, and what can be done with it.
+            self.cache_where = css_class(Gtk.Label(label="", xalign=0, wrap=True), "secondary")
+            self.cache_size = css_class(Gtk.Label(label="…", xalign=0, wrap=True), "secondary")
+            self.cache_when = css_class(Gtk.Label(label="", xalign=0), "secondary")
+            self.cache_last = css_class(Gtk.Label(label="", xalign=0, wrap=True), "secondary")
+            open_btn = css_class(Gtk.Button(label="OPEN FOLDER"), "sm")
+            open_btn.connect("clicked", self.on_open_cache)
+            info = Gtk.Grid(column_spacing=STYLE["s24"], row_spacing=STYLE["s8"])
+            for i, (name, widget) in enumerate((("Folder", self.cache_where), ("Holds", self.cache_size),
+                                                ("Last written", self.cache_when), ("Last preload here", self.cache_last))):
+                info.attach(css_class(Gtk.Label(label=name, xalign=0, yalign=0), "caption"), 0, i, 1, 1)
+                info.attach(widget, 1, i, 1, 1)
+            self.progress2 = Gtk.ProgressBar(visible=False, hexpand=True)
+            self.progress_text2 = css_class(Gtk.Label(label="", xalign=0, wrap=True), "secondary")
+            self.preload_all = css_class(Gtk.Button(label="PRELOAD ALL SHADERS"), "primary", "sm")
+            self.preload_all.connect("clicked", self.on_preload)
+            self.clear_btn = css_class(Gtk.Button(label="CLEAR SHADER CACHE"), "danger", "sm")
+            self.clear_btn.connect("clicked", self.on_clear)
+            self.run_btns += [self.preload_all, self.clear_btn]
+            sbuttons = Gtk.Box(spacing=STYLE["s8"])
+            for b in (self.preload_all, open_btn, self.clear_btn):
+                sbuttons.append(b)
+            sblurb = css_class(Gtk.Label(label="Preload makes every shader and pipeline once, so the game does not stop to build them (about 20 minutes; "
+                                               "stopping keeps what is done). Clearing deletes the shaders and pipelines only; saves, settings and the "
+                                               "translated title stay.", xalign=0, wrap=True), "caption")
+            self.stack.add_titled(page(group_label("Shader cache"), card(info), group_label("Shaders"),
+                                       card(self.progress2, self.progress_text2, sbuttons, sblurb)), "shaders", "Shaders")
+
             # Paths
             pgrid = Gtk.Grid(column_spacing=STYLE["s24"], row_spacing=STYLE["s8"])
             self.entries = {}
@@ -725,8 +843,75 @@ def run_gui() -> None:
                 self.stack.set_visible_child_name(name)
 
         def refresh_cache(self):
-            empty = cache_is_empty(self.cfg)
-            self.cache_label.set_label("Shader cache: empty" if empty else f"Shader cache: {dir_size_gb(self.cfg['cache_dir']):.1f} GB")
+            """Reads the cache folder off the main thread (it is a few GB in many files), then shows it."""
+            cache = self.cfg["cache_dir"]
+            self.cache_where.set_label(cache)
+            def work():
+                GLib.idle_add(self.show_cache, cache_report(cache))
+            threading.Thread(target=work, daemon=True).start()
+
+        def show_cache(self, rep):
+            self.cache_total = rep["total"]
+            self.cache_label.set_label("Shader cache: empty" if not rep["total"] else f"Shader cache: {rep['total'] / 1e9:.1f} GB")
+            parts = [f"{n} {sz / 1e9:.1f} GB" for n, sz in sorted(rep["sizes"].items(), key=lambda kv: -kv[1]) if sz >= 5e6]
+            self.cache_size.set_label(f"{rep['total'] / 1e9:.1f} GB  ({', '.join(parts)})" if parts else "Nothing yet")
+            self.cache_when.set_label(time.strftime("%b %d, %H:%M", time.localtime(rep["newest"])) if rep["newest"] else "—")
+            last = self.cfg.get("last_preload")
+            self.cache_last.set_label(
+                f"{time.strftime('%b %d, %H:%M', time.localtime(last['at']))} · {last['version']} · {last['minutes']} min"
+                if last else "None from this launcher yet")
+            return False
+
+        def on_open_cache(self, _b):
+            subprocess.Popen(["xdg-open", self.cfg["cache_dir"]], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+
+        def on_clear(self, _b):
+            dialog = Gtk.AlertDialog()
+            dialog.set_message("Clear the shader cache?")
+            dialog.set_detail(f"This deletes the translated shaders and pipelines ({getattr(self, 'cache_total', 0) / 1e9:.1f} GB held now). "
+                              "The next start makes them again, about 20 minutes with a preload. Saves, settings and the translated title are kept.")
+            dialog.set_buttons(["Cancel", "Clear shader cache"])
+            dialog.set_cancel_button(0)
+            dialog.set_default_button(0)
+            dialog.choose(self, None, self.on_clear_answer)
+
+        def on_clear_answer(self, dialog, result):
+            try:
+                if dialog.choose_finish(result) != 1:
+                    return
+            except GLib.Error:
+                return
+            self.status.set_label("Clearing the shader cache…")
+            self.progress_text2.set_label("Clearing the shader cache…")
+            cfg = dict(self.collect())
+            def work():
+                ok, text = clear_cache(cfg)
+                GLib.idle_add(self.after_clear, ok, text)
+            threading.Thread(target=work, daemon=True).start()
+
+        def after_clear(self, ok, text):
+            self.status.set_label(text)
+            self.progress_text2.set_label(text)
+            self.refresh_cache()
+            return False
+
+        def record_preload(self, minutes):
+            self.cfg["last_preload"] = {"at": time.time(), "version": version(), "minutes": round(minutes, 1)}
+            save_config(self.cfg)
+
+        def show_progress(self, fraction, text):
+            """A real bar and its words on the Play page and the Shaders page; `fraction` None: busy, no count yet."""
+            for bar in (self.progress, self.progress2):
+                bar.set_visible(True)
+            for label in (self.status, self.progress_text2):
+                label.set_label(text)
+            if fraction is None:
+                if not self.pulse_id:
+                    self.pulse_id = GLib.timeout_add(120, lambda: (self.progress.pulse(), self.progress2.pulse(), True)[2])
+            else:
+                self.stop_pulse(hide=False)
+                for bar in (self.progress, self.progress2):
+                    bar.set_fraction(fraction)
 
         # --- state shown to the player -------------------------------------------------
         def set_state(self, name: str, text: str):
@@ -735,18 +920,13 @@ def run_gui() -> None:
             self.state_dot.add_css_class(name)
             self.state_label.set_label(text)
 
-        def start_pulse(self):
-            self.progress.set_visible(True)
-            def pulse():
-                self.progress.pulse()
-                return True
-            self.pulse_id = GLib.timeout_add(120, pulse)
-
-        def stop_pulse(self):
+        def stop_pulse(self, hide=True):
             if self.pulse_id:
                 GLib.source_remove(self.pulse_id)
                 self.pulse_id = 0
-            self.progress.set_visible(False)
+            if hide:
+                for bar in (self.progress, self.progress2):
+                    bar.set_visible(False)
 
         def update_background(self):
             path = str(self.cfg.get("background", "")).strip()
@@ -834,9 +1014,9 @@ def run_gui() -> None:
                 self.status.set_label("Starting… (first frames after ~30-45 s)")
                 self.set_state("running", "Starting")
             else:
-                self.status.set_label("Making every shader (about 20 minutes; Stop keeps what is done)…")
                 self.set_state("preloading", "Preloading")
-                self.start_pulse()
+                self.show_progress(None, "Starting the preload… (Stop keeps what is done)")
+            self.mode, self.began = mode, time.monotonic()
             self.proc = start_and_watch(cmd, env, lambda l: GLib.idle_add(self.on_line, l),
                                         lambda c: GLib.idle_add(self.on_exit, c))
 
@@ -844,6 +1024,14 @@ def run_gui() -> None:
             self.lines.append(line.rstrip("\n"))
             del self.lines[:-2000]
             self.log.get_buffer().set_text("\n".join(self.lines[-300:]))
+            if self.mode in ("preload", "preload-play"):
+                got = parse_progress(line)
+                if got:
+                    self.show_progress(got[1], progress_text(*got))
+                done = DONE_LINE.search(line)
+                if done:
+                    self.record_preload(float(done.group(1)))
+                    self.recorded = True
             if "fps," in line:
                 self.status.set_label(line.split("victory_gpu::host: ")[-1][:160])
                 self.stop_pulse()
@@ -853,9 +1041,13 @@ def run_gui() -> None:
         def on_exit(self, code):
             self.proc = None
             self.stop_pulse()
+            if self.mode == "preload" and code == 0 and not self.recorded:
+                self.record_preload((time.monotonic() - self.began) / 60)
+            self.mode, self.recorded = None, False
             for b in self.run_btns:
                 b.set_sensitive(True)
             self.status.set_label(f"Ended (exit {code}).")
+            self.progress_text2.set_label("")
             self.refresh_cache()
             self.set_state("ready" if code == 0 else "bad", "Ready" if code == 0 else f"Ended (exit {code})")
             return False
@@ -887,6 +1079,8 @@ def check_style() -> int:
 
 
 def main() -> None:
+    if "--self-test" in sys.argv:
+        sys.exit(self_test())
     if "--check-style" in sys.argv:
         sys.exit(check_style())
     if "--write-settings-only" in sys.argv:
