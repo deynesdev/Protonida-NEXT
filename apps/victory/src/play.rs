@@ -239,6 +239,7 @@ const SETTINGS: &[(&str, &str)] = &[
 /// passed over for the one with the most memory.
 const KEPT: &[&str] = &[
     "VICTORY_HOME",
+    "VICTORY_KEEP_OLD_SHADERS",
     "VICTORY_ADAPTER",
     "VICTORY_CONFIG",
     "VICTORY_GAME_DIR",
@@ -415,7 +416,11 @@ pub(crate) fn clear_stale_shaders(named_cache: bool) {
 /// deleted; the mark then names `id`.
 fn clear_stale_in(cache: &Path, id: &str) -> std::io::Result<Option<u64>> {
     let mark = cache.join(TRANSLATOR_MARK);
-    let old = std::fs::read_to_string(&mark).ok();
+    let old = match std::fs::read(&mark) {
+        Ok(bytes) => String::from_utf8(bytes).ok(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
     if old.as_deref().map(str::trim) == Some(id) {
         return Ok(None);
     }
@@ -1730,6 +1735,8 @@ mod tests {
         for name in ["VICTORY_HOME", "VICTORY_Home", "VICTORY_CACHE_DIR", "VICTORY_DATA_DIR"] {
             assert!(!stale_switch(name), "{name}");
         }
+        assert!(!stale_switch("VICTORY_KEEP_OLD_SHADERS"));
+        assert!(!stale_switch("Victory_Keep_Old_Shaders"));
         assert!(stale_switch("VICTORY_PRELOAD"));
         assert!(stale_switch("VICTORY_LOG_FILE"));
     }
