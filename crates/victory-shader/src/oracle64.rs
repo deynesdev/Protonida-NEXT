@@ -1961,6 +1961,7 @@ fn refused_programs_fold_exactly() {
 /// product, then `+0`) and as a driver may fuse it (one FMA of the product and `+0`), where
 /// only NaN payloads may differ (a host's FMA picks its own).
 #[test]
+#[ignore = "exhaustive, about 26 minutes on CI; the nightly workflow runs it"]
 fn legacy_mul_forms_are_exact() {
     use crate::emit::cost::{LegacyForm, legacy_mul_form};
     let form = |k: f32| legacy_mul_form(true, false, Some(k));
