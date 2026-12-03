@@ -46,7 +46,7 @@ One machine: **Fedora 44** (Linux 7.2), Ryzen 5 7535HS, 30 GB RAM, **RTX 4050 La
 | Series S, 720p, no DLSS | 66 ms p50 | ~15 | clean, soft |
 | **Series S, 540p → 1080p, DLSS Performance** *(launcher default)* | **56-64 ms** | **16-18** | clean, a little crisper |
 | Series X, 1080p-1440p, no DLSS | 117 ms | 8.6 | sharpest that still runs |
-| Series X + DLSS | slower | ~7 | **textures corrupt**; avoid |
+| Series X + DLSS Quality *(2026-12-03, merged build)* | 123-166 ms p50 (two runs) | 6-8 | starts and runs, no device loss; the rainbow-corrupted textures of 2026-12-02 did not appear in either run; still slow |
 | Any ray tracing | seconds per frame | 0.2-2 | broken picture; unplayable |
 
 Where the time goes (Series S + DLSS): **CPU "preparing" ~38-42 ms** (host copies ~18 ms), **copy-back 11-24 ms**, **GPU only 0.4-4 ms**. The GPU is nearly idle: the remaining gap to 30 fps is CPU-side memory work, and that is where the next work goes. Full table and screenshots: [docs/linux/settings-sweep.md](docs/linux/settings-sweep.md). The launcher check: [docs/linux/launcher-best-check.md](docs/linux/launcher-best-check.md).
@@ -219,7 +219,7 @@ DualShock 4 and DualSense (and the DS4 wireless adapter) are read directly from 
 | about 1 fps, wineserver at 80 % CPU | a stock `wineserver` is running; `readlink /proc/$(pgrep -x wineserver)/exe` must show the patched one |
 | DLSS row greyed out | step 8 files missing |
 | Crash at a compute shader on start | `vkd3d-proton` 3.1: use `71cae09` or newer (step 5) |
-| Device lost after minutes | VRAM full on 6 GB cards: close other GPU programs; avoid Series X + DLSS |
+| Device lost after minutes | VRAM full on 6 GB cards: close other GPU programs; Series X + DLSS peaks at ~5.8 GB of the 6 GB |
 
 More: [docs/troubleshooting.md](docs/troubleshooting.md) and [docs/linux-proton.md](docs/linux-proton.md) (the upstream's own Linux notes).
 
@@ -242,7 +242,7 @@ Negative results matter as much as wins. Tried, measured and left out: barrier n
 - [ ] **PlayStation button icons** (✕ ○ □ △) instead of Xbox prompts, by redrawing the title's icon movie.
 - [ ] Verify and document DualShock 4 / DualSense over Bluetooth in a real play session.
 - [ ] A prebuilt Linux release (build script and checksums).
-- [ ] Series X + DLSS texture corruption.
+- [x] Series X + DLSS texture corruption: not seen after the 2026-12-03 SandBar merge (two runs, [details](docs/linux/merge-2026-12-03.md)); still 6-8 fps.
 
 ## Contributing
 

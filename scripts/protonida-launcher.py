@@ -60,7 +60,7 @@ PRESETS = {
     "max": ["series-x", "720", "4k", "dlaa", "hardware", "0.8", "1", "4"],
 }
 # Measured best on this laptop (docs/settings-sweep-2026-12-02.md): Series S, DLSS performance (960x540 to 1920x1080),
-# RT off: 59.8 / 63.7 ms p50 vs 66.4 / 83.8 with DLSS off (720), clean picture. Series X with DLSS corrupted textures.
+# RT off: 59.8 / 63.7 ms p50 vs 66.4 / 83.8 with DLSS off (720), clean picture. Series X with DLSS corrupted textures on 2026-12-02 (not seen after the 2026-12-03 merge, but 6-8 fps).
 # Without DLSS (no Streamline or nvapi) write_settings turns DLSS off and the game falls back to 1280x720.
 BEST = {
     "VICTORY_MENU_PRESET": "custom", "VICTORY_MENU_CONSOLE": "series-s", "VICTORY_MENU_S_RES": "540", "VICTORY_MENU_RES": "1080to1440",
@@ -331,7 +331,7 @@ def run_gui() -> None:
                 self.drops["VICTORY_MENU_DLSS"].set_sensitive(False)
                 note += "\nDLSS: needs the Streamline SDK beside victory.exe and Proton 11.0's nvapi (Steam) here (stays off)."
             else:
-                note += "\nDLSS: use it with Series S (render size picks the mode). Series X with DLSS corrupted textures here (2026-12-02)."
+                note += "\nDLSS: use it with Series S (render size picks the mode). Series X with DLSS runs at 6-8 fps here (textures corrupted before 2026-12-03)."
             grid.attach(Gtk.Label(label=note, xalign=0, wrap=True), 0, len(ROWS), 2, 1)
 
             box.append(Gtk.Label(label="Extra --set switches (VAR=value per line)", xalign=0))
