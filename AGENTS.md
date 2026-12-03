@@ -116,7 +116,7 @@ game executable ─► victory-loader ──► title code runs natively (x86-64
 | `crates/victory-pipeline` | `Converter` trait + content-addressed `Cache` |
 | `crates/victory-game` | the only title-specific crate (build identities, SGD5) |
 | `xtask`, `.githooks` | asset policy, git hooks |
-| `scripts/`, `*.cmd` | PowerShell/cmd launchers and vendor-SDK fetchers |
+| `scripts/` | Linux launcher (`protonida-launcher.py`), shell fetchers, and analysis tools |
 
 ## Development Commands
 
@@ -135,7 +135,7 @@ cargo xtask install-hooks     # git config core.hooksPath .githooks
 
 Narrower checks while iterating: `cargo test -p victory-shader --lib`, `cargo test -p victory-gpu`, `cargo clippy -p victory-gpu --all-targets -- -D warnings`. There is **no `cargo fmt` gate** anywhere (CI, hook, docs), and the tree is far from rustfmt-clean: `cargo fmt --all -- --check` reports 3777 diff hunks, starting in `apps/victory/src/main.rs:73`. Never run `cargo fmt` here, and do not reformat lines you did not otherwise change.
 
-Running a title: `victory run <exe> --console series-s|series-x --execute`, or the launchers `scripts\play-nvidia.ps1 -Exe <exe>` and `PLAY_FRAMEGEN.cmd`.
+Running a title: `victory run <exe> --console series-s|series-x --execute`, or `scripts/protonida-launcher.py`.
 
 ## Code Conventions & Common Patterns
 
@@ -169,8 +169,8 @@ Running a title: `victory run <exe> --console series-s|series-x --execute`, or t
 - **Windows-only in practice.** Nothing fails to compile elsewhere (there is no `compile_error!`), but `cfg(not(windows))` paths are stubs and CI only runs `windows-latest`. Never claim Linux support from green CI; `docs/linux-proton.md` covers cross-building with `cargo xwin` plus Proton.
 - **Cargo only; `--locked` everywhere.** Commit `Cargo.lock` with any dependency change. Note that the lockfile is hashed into `VICTORY_TRANSLATOR` (`crates/victory-gpu/build.rs:24-28`), so churning it invalidates every user's shader cache.
 - **`cargo xtask` is the repo tool** (`.cargo/config.toml` aliases it to `run --quiet --package xtask --`).
-- **Vendor SDKs are never in the tree.** `Get-NVIDIA-DLSS.cmd` (Streamline, `nvngx_dlss.dll`, `sl.interposer.dll` → `nvidia-sdk\`), `Get-AMD-FSR.cmd` (FidelityFX → `amd-sdk\`) and `victory get-d3d12` (Agility SDK → `D3D12\` beside the exe) fetch them at run time. They are not needed to build.
-- **Line endings**: `*.ps1` and `*.cmd` are CRLF, everything else LF (`.gitattributes`).
+- **Vendor SDKs are never in the tree.** `scripts/get-nvidia-dlss.sh` (Streamline, `nvngx_dlss.dll`, `sl.interposer.dll` → `nvidia-sdk/`) and `scripts/get-mfg-unlocker.sh` fetch them at run time into the Wine prefix. They are not needed to build.
+- **Line endings**: everything is LF (`.gitattributes`).
 
 ## Testing & QA
 

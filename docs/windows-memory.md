@@ -17,12 +17,8 @@ under **Performance > GPU**, and compare them with the application's log.
 
 If commit is near the limit and paging is disabled, open `sysdm.cpl` and go to
 **Advanced > Performance Settings > Advanced > Virtual memory > Change**.
-Enable **Automatically manage paging file size for all drives**, restart Windows,
-and check that the file is active:
-
-```powershell
-Get-CimInstance Win32_PageFileUsage | Select-Object Name, AllocatedBaseSize
-```
+Enable **Automatically manage paging file size for all drives** and restart
+Windows.
 
 Repeat the same load after restarting. Keep the first and second run's commit
 and GPU memory readings so the effect can be checked.
@@ -52,8 +48,8 @@ initial test small. The following command uses the title's upscaler and a
 30 FPS cap. Check the startup log's `console` and `switches` line, since saved
 F1 preferences can override launcher options.
 
-```powershell
-.\target\release\victory.exe play 'D:\Games\MyDump\game_scarlett_master.exe' --series-s --dlss off --no-framegen-ready --fps 30
+```bash
+wine target/release/victory.exe play '/path/to/game_scarlett_master.exe' --series-s --dlss off --no-framegen-ready --fps 30
 ```
 
 On a card with 4 GB or less, also set `VICTORY_CARD_ROOM_FOR_TARGETS_MB=768`:

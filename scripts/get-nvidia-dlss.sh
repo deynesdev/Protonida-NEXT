@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Linux stand-in for Get-NVIDIA-DLSS.cmd (scripts/get-nvidia-sdks.ps1), which needs Windows PowerShell.
 # Downloads NVIDIA's Streamline SDK release from NVIDIA's own GitHub and puts the
 # files the layer loads (and NVIDIA's licence files) into a Wine/Proton prefix,
 # where victory.exe looks for them: %LOCALAPPDATA%\victory\nvidia-sdk\Streamline\bin\x64.

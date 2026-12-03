@@ -287,7 +287,7 @@ pub(crate) fn wanted(n: u64) -> bool {
 }
 
 /// A file named `now` in the capture folder asks for the next frame (and
-/// is removed), so a tool (`scripts\bench.ps1`) can look at the screen of a
+/// is removed), so an external bench tool can look at the screen of a
 /// title running in the background whenever it wants. The frame asked for
 /// stays wanted for every check of it.
 fn asked(folder: &std::path::Path, n: u64) -> bool {

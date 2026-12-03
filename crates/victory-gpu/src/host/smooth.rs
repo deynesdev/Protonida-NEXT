@@ -3,7 +3,7 @@
 //! screen.
 //!
 //! Why: the player's complaint (2026-11-30) is that the game "flickers and
-//! pauses between frames", while what `scripts\bench.ps1` measured was the
+//! pauses between frames", while earlier benchmarks measured only the
 //! average and the percentiles of frame times. A run with a good median and
 //! a good p99 can still stop for 300 ms twice a minute: the p99 of 10,000
 //! frames hides 20 of them. So every present we issue is stamped (the

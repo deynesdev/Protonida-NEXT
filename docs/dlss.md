@@ -58,11 +58,11 @@ If the screen stays black after three minutes, try these checks one at a time.
 1. In the NVIDIA App, open **Graphics → Program Settings**, then select or
    add `victory.exe`. Set its **DLSS Override** options to **Off** or
    **Use the 3D application setting**, then launch again.
-2. If the screen is still black, open PowerShell in the folder containing
-   `victory.exe`. Launch once with DLSS off to see whether the picture returns.
+2. If the screen is still black, launch once with DLSS off to see whether
+   the picture returns:
 
-   ```powershell
-   .\victory.exe play --dlss off
+   ```bash
+   wine victory.exe play --dlss off
    ```
 
 If the problem persists, include the play log from a run of at least three
@@ -328,13 +328,10 @@ bounded warm-up/timing measurements, see [the deterministic SR check](upscaler-v
   other than 1280x720; with DLSS off the start says what was turned off).
 - FSR 3 needs AMD's FidelityFX DLLs (`amd_fidelityfx_loader_dx12.dll` and
   `amd_fidelityfx_framegeneration_dx12.dll`, about 30 MB). They are AMD's and
-  not part of this program. On a card without DLSS frame generation (or with
-  FSR 3 chosen in F1) the first start of `victory.exe` asks once whether to
-  download them from AMD's own GitHub (the FidelityFX SDK);
-  `victory.exe get-fsr` does it later, and `Get-AMD-FSR.cmd` does it for the
-  script launcher. Each file is checked against the copy this fork was tested
-  with, and only loaded with AMD's valid signature. A `fidelityfx` folder next
-  to `victory.exe`, or `VICTORY_FIDELITYFX_DIR`, works too.
+  not part of this program. Put them in `%LOCALAPPDATA%\victory\amd-fidelityfx`
+  in the Wine prefix, in a `fidelityfx` folder next to `victory.exe`, or point
+  `VICTORY_FIDELITYFX_DIR` at them. Each file is checked against the copy this
+  fork was tested with, and only loaded with AMD's valid signature.
 
 ## MFG Unlocker (RTX 20 and 30)
 
@@ -343,21 +340,18 @@ bounded warm-up/timing measurements, see [the deterministic SR check](upscaler-v
   mod.** The fork supports loading it, but the mod is someone else's: it is not
   made or supported by NVIDIA (whose DLSS frame generation is for RTX 40 and
   later) or by this fork, and we have not tested it on an RTX 20 or 30
-  ourselves. It is an option, off by default: **F1, MFG UNLOCKER, ON**, then
-  restart. On, the next start
-  downloads it by itself from the mod's own GitHub release (v1.7.2, about 5 MB,
-  checked against the SHA-256 its author published) into
-  `%LOCALAPPDATA%\victory\mfg-unlocker`, and every start loads it. Nothing is
-  renamed or copied. The script launcher loads it too
-  (`scripts\play-nvidia.ps1`, and Steam through it): before, only
-  `victory play` did, so a start from the script carried the switch and no mod.
+  ourselves. It is an option, off by default: fetch it first with
+  `scripts/get-mfg-unlocker.sh <wine prefix>` (v1.7.2, about 5 MB, checked
+  against the SHA-256 its author published, placed into
+  `%LOCALAPPDATA%\victory\mfg-unlocker`), then turn on **F1, MFG UNLOCKER, ON**
+  and restart. Nothing is renamed or copied. Both `victory play` and
+  `victory run` load it when enabled.
   What it unlocks is DLSS frame generation, so **DLSS has to be on and FRAME
   GENERATION at 2X or more**; with frame generation off, or FSR 3 picked, the
   mod is left out rather than loaded for nothing, and the start says so.
   Generated frames appear only in the game itself, with its window focused —
   not on the title screen or while loading. The start's notice then reads
-  `FRAME GEN: DLSS, UNLOCKED BY A MOD`. On an RTX 20 or 30 the first start also asks once (No unless
-  you type y). `victory.exe get-mfg` downloads it by hand. The mod writes its own
+  `FRAME GEN: DLSS, UNLOCKED BY A MOD`. The mod writes its own
   `RTXMFG-...` logs and settings beside `victory.exe`, and Backspace opens its
   menu. The start's notice says "UNLOCKED BY A MOD" and the log says it was
   loaded. If the game crashes or frame generation fails, turn it off in F1 (or
@@ -371,8 +365,7 @@ bounded warm-up/timing measurements, see [the deterministic SR check](upscaler-v
 NVIDIA's place: Streamline then reports DLSS Frame Generation as supported, and
 the mod makes the frames itself (FSR 3.1 based), so the F1 menu's 2X to 6X run
 on an RTX 20 or 30. NVIDIA does not support this. Tried: DLSS Enabler 4.9.0 on
-an RTX 2080 8 GB, driver 621.40, Windows 11, with the script launcher
-(`PLAY_FRAMEGEN.cmd`, `scripts\play-nvidia.ps1`).
+an RTX 2080 8 GB, driver 621.40.
 
 1. Its `version.dll` goes beside `target\release\victory.exe` as `winmm.dll`:
    victory.exe imports `winmm.dll`, not `version.dll`, so a `version.dll` there
@@ -391,7 +384,7 @@ an RTX 2080 8 GB, driver 621.40, Windows 11, with the script launcher
 4. `nvidia-sdk\Streamline\bin\x64\nvngx_dlssg.dll` renamed out of the way. With
    it there and NVIDIA's DLSS upscaling on, the mod stopped every start during
    the device hand-over (0xC0000409, 0xC0000374). These cards do not run that
-   file anyway; `Get-NVIDIA-DLSS.cmd` puts it back.
+   file anyway; `scripts/get-nvidia-dlss.sh` puts it back.
 
 The mod stays off in a process with a console window or console output, so the
 launcher starts the layer without a window and reads its output through a pipe

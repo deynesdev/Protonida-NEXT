@@ -1,7 +1,7 @@
 //! `victory play`, and `victory` started with no command at all (a double
 //! click): the title with the settings this fork plays with, so that the
 //! program alone, put beside the title's `game_scarlett_master.exe`, is all
-//! there is to start. What `scripts\play-nvidia.ps1` does, built in.
+//! there is to start.
 //!
 //! Nothing is written beside the program or into the title's folder: the
 //! settings the F1 menu saves (`victory-settings.txt`), the logs and NVIDIA's
@@ -9,25 +9,18 @@
 //! saves already are.
 //!
 //! NVIDIA's DLSS and frame generation files are NVIDIA's and are not part of
-//! this program. Where they are missing, the first start asks once whether to
-//! fetch them from NVIDIA's own GitHub (`victory get-dlss` does it later);
-//! without them the title runs with its own upscaling.
+//! this program. Fetch them with `scripts/get-nvidia-dlss.sh` from the
+//! Protonida-NEXT repository; without them the title runs with its own
+//! upscaling.
 //!
-//! AMD's FSR 3 frame generation files are AMD's, likewise: on a card without
-//! DLSS Frame Generation (or with FSR 3 chosen in F1) the first start asks
-//! once whether to fetch them from AMD's own GitHub (`victory get-fsr`).
-//!
-//! The one thing that goes beside the program: on a PC whose Direct3D 12 runs
-//! no shader model 6.6 (Windows 10's own stops at 6.5), Microsoft's newer
-//! runtime, `D3D12\D3D12Core.dll` from Microsoft's NuGet package, after asking
-//! (`victory get-d3d12`). Windows loads it only from there (main.rs).
+//! AMD's FSR 3 frame generation files are AMD's, likewise; without them the
+//! title runs without FSR 3 frame generation.
 //!
 //! MFG Unlocker, someone else's mod that unlocks DLSS Frame Generation on RTX
-//! 20 and 30 cards, is an option (F1, MFG UNLOCKER; off by default, asked once
-//! on such a card): on, it is fetched from its author's GitHub release into
-//! `%LOCALAPPDATA%\victory\mfg-unlocker` and loaded by this program at a start
-//! with DLSS frame generation on or ready (`victory get-mfg` fetches it by
-//! hand). It writes its own logs and settings beside the program.
+//! 20 and 30 cards, is an option (F1, MFG UNLOCKER; off by default): fetch it
+//! with `scripts/get-mfg-unlocker.sh` into `%LOCALAPPDATA%\victory\mfg-unlocker`,
+//! and it is loaded by this program at a start with DLSS frame generation on or
+//! ready. It writes its own logs and settings beside the program.
 
 use std::collections::BTreeMap;
 use std::io::{IsTerminal, Write};
@@ -38,20 +31,10 @@ use anyhow::{Context, Result};
 /// The title's executable, looked for beside this program.
 const GAME: &str = "game_scarlett_master.exe";
 
-/// `scripts\get-nvidia-sdks.ps1`, run by Windows PowerShell.
-const FETCH: &str = include_str!("../../../scripts/get-nvidia-sdks.ps1");
-
-/// `scripts\get-amd-fsr.ps1`, run by Windows PowerShell.
-const FETCH_FSR: &str = include_str!("../../../scripts/get-amd-fsr.ps1");
-
-/// `scripts\get-d3d12.ps1`, run by Windows PowerShell.
-const FETCH_D3D12: &str = include_str!("../../../scripts/get-d3d12.ps1");
-
 /// The two AMD files FSR 3 frame generation loads.
 const FSR_FILES: [&str; 2] = ["amd_fidelityfx_loader_dx12.dll", "amd_fidelityfx_framegeneration_dx12.dll"];
 
-/// The settings the title is started with (`scripts\play-nvidia.ps1` has
-/// the same, with what each is for).
+/// The settings the title is started with.
 const SETTINGS: &[(&str, &str)] = &[
     // Submission and copy machinery
     ("VICTORY_THIN", "1"),
@@ -589,7 +572,7 @@ pub fn pad_settings() {
     }
 }
 
-/// Where `victory get-dlss` puts NVIDIA's files.
+/// Where `scripts/get-nvidia-dlss.sh` puts NVIDIA's files.
 fn nvidia_home() -> Result<PathBuf> {
     Ok(home()?.join("nvidia-sdk"))
 }
@@ -599,7 +582,7 @@ fn has_streamline(dir: &Path) -> bool {
 }
 
 /// The folder with NVIDIA's files: the one `VICTORY_STREAMLINE_DIR` names,
-/// where `get-dlss` puts them, or beside this program (a repository's
+/// `%LOCALAPPDATA%\victory\nvidia-sdk`, or beside this program (a repository's
 /// `nvidia-sdk`, or the files themselves).
 fn streamline_dir(here: &Path) -> Option<PathBuf> {
     let named = std::env::var_os("VICTORY_STREAMLINE_DIR").filter(|v| !v.is_empty()).map(PathBuf::from);
@@ -608,7 +591,7 @@ fn streamline_dir(here: &Path) -> Option<PathBuf> {
     named.into_iter().chain(ours).chain(beside).find(|d| has_streamline(d))
 }
 
-/// Where `victory get-fsr` puts AMD's files.
+/// Where AMD's FSR 3 files are kept under `%LOCALAPPDATA%\victory`.
 fn amd_home() -> Result<PathBuf> {
     Ok(home()?.join("amd-fidelityfx"))
 }
@@ -618,7 +601,7 @@ fn has_fsr(dir: &Path) -> bool {
 }
 
 /// The folder with AMD's FSR 3 files: the one `VICTORY_FIDELITYFX_DIR` names,
-/// where `get-fsr` puts them, or beside this program (a `fidelityfx` folder,
+/// `%LOCALAPPDATA%\victory\amd-fidelityfx`, or beside this program (a `fidelityfx` folder,
 /// a repository's `amd-sdk`, or the files themselves).
 fn fidelityfx_dir(here: &Path) -> Option<PathBuf> {
     let named = std::env::var_os("VICTORY_FIDELITYFX_DIR").filter(|v| !v.is_empty()).map(PathBuf::from);
@@ -916,212 +899,35 @@ fn log_file(logs: &Path) -> Result<PathBuf> {
     Ok(logs.join(format!("{LOG_PREFIX}{}-{}.log", stamp(now), std::process::id())))
 }
 
-/// The start of the built-in launcher's log names (scripts\play-nvidia.ps1's
-/// are `victory-sandbar-<date>-<time>.log`, kept apart from these).
+/// The start of the built-in launcher's log names.
 const LOG_PREFIX: &str = "victory-sandbar-play-";
 
-/// Runs the fetcher: NVIDIA's files from NVIDIA's GitHub into `to`.
-fn fetch(to: &Path) -> Result<()> {
-    std::fs::create_dir_all(to).with_context(|| format!("creating {}", to.display()))?;
-    let script = to.join("get-nvidia-sdks.ps1");
-    std::fs::write(&script, FETCH).with_context(|| format!("writing {}", script.display()))?;
-    let status = std::process::Command::new("powershell.exe")
-        .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
-        .arg(&script)
-        .arg("-To")
-        .arg(to)
-        .status()
-        .context("starting Windows PowerShell")?;
-    let _ = std::fs::remove_file(&script);
-    anyhow::ensure!(
-        status.success() && has_streamline(&to.join("Streamline").join("bin").join("x64")),
-        "NVIDIA's files did not arrive (see above); the title runs without DLSS and frame generation"
-    );
-    Ok(())
-}
-
-/// `victory get-dlss`.
-pub(crate) fn get_dlss() -> Result<()> {
-    let to = nvidia_home()?;
-    let _ = std::fs::remove_file(to.join("declined"));
-    fetch(&to)
-}
-
-/// Asks once, at a start without NVIDIA's files, whether to fetch them.
-/// `picked`: DLSS was turned on in the F1 menu, which says they are fetched at
-/// the next start: they are, without asking, also after an earlier "no"
-/// (players who said no and later picked DLSS in F1 saw it turn off again at
-/// every start, #514).
+/// Tells the user where to get NVIDIA's files when they are missing.
 fn offer_dlss(picked: bool) {
-    let Ok(to) = nvidia_home() else { return };
     if picked {
-        println!("DLSS was picked in the F1 menu: fetching NVIDIA's DLSS and frame generation files from");
-        println!("github.com/NVIDIA-RTX/Streamline (NVIDIA's own, under NVIDIA's licences; about 70 MB, once).");
-        let _ = std::fs::remove_file(to.join("declined"));
-        if let Err(e) = fetch(&to) {
-            println!("{e:#}");
-        }
-        return;
-    }
-    let declined = to.join("declined");
-    if declined.exists() || !std::io::stdin().is_terminal() {
-        println!("No NVIDIA files: running without DLSS and frame generation (`victory get-dlss` fetches them).");
-        return;
-    }
-    println!("NVIDIA's DLSS and frame generation files are not on this PC yet. They are NVIDIA's own,");
-    println!("under NVIDIA's licences, and come from github.com/NVIDIA-RTX/Streamline (about 70 MB, once).");
-    print!("Download them now? [Y/n] ");
-    let _ = std::io::stdout().flush();
-    let mut answer = String::new();
-    let _ = std::io::stdin().read_line(&mut answer);
-    if answer.trim().to_ascii_lowercase().starts_with('n') {
-        let _ = std::fs::create_dir_all(&to);
-        let _ = std::fs::write(&declined, "asked once; `victory get-dlss` fetches them\r\n");
-        println!("Not downloaded. `victory get-dlss` does it later; the title runs with its own upscaling.");
-    } else if let Err(e) = fetch(&to) {
-        println!("{e:#}");
-    }
-}
-
-/// Runs the AMD fetcher: AMD's FSR 3 files from AMD's GitHub into `to`.
-fn fetch_fsr(to: &Path) -> Result<()> {
-    std::fs::create_dir_all(to).with_context(|| format!("creating {}", to.display()))?;
-    let script = to.join("get-amd-fsr.ps1");
-    std::fs::write(&script, FETCH_FSR).with_context(|| format!("writing {}", script.display()))?;
-    let status = std::process::Command::new("powershell.exe")
-        .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
-        .arg(&script)
-        .arg("-To")
-        .arg(to)
-        .status()
-        .context("starting Windows PowerShell")?;
-    let _ = std::fs::remove_file(&script);
-    anyhow::ensure!(
-        status.success() && has_fsr(to),
-        "AMD's files did not arrive (see above); the title runs without FSR 3 frame generation"
-    );
-    Ok(())
-}
-
-/// `victory get-fsr`.
-pub(crate) fn get_fsr() -> Result<()> {
-    let to = amd_home()?;
-    let _ = std::fs::remove_file(to.join("declined"));
-    fetch_fsr(&to)
-}
-
-/// Asks once, at a start that would use FSR 3 without AMD's files, whether to fetch them.
-fn offer_fsr(card: &str) {
-    let Ok(to) = amd_home() else { return };
-    let declined = to.join("declined");
-    if declined.exists() || !std::io::stdin().is_terminal() {
-        println!("No AMD FSR 3 files: frame generation stays off on this card (`victory get-fsr` fetches them).");
-        return;
-    }
-    if card.is_empty() {
-        println!("FSR 3 frame generation is chosen, and AMD's files for it are not on this PC yet.");
+        println!("DLSS was picked in the F1 menu, but NVIDIA's DLSS and frame generation files are missing.");
     } else {
-        println!("This card ({card}) has no DLSS frame generation (it needs an RTX 40 or later), but AMD's");
-        println!("FSR 3 frame generation runs on it (2x). AMD's files for it are not on this PC yet.");
+        println!("No NVIDIA DLSS and frame generation files found.");
     }
-    println!("They are AMD's own, under AMD's licence, and come from github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK");
-    println!("(about 30 MB, once).");
-    print!("Download them now? [Y/n] ");
-    let _ = std::io::stdout().flush();
-    let mut answer = String::new();
-    let _ = std::io::stdin().read_line(&mut answer);
-    if answer.trim().to_ascii_lowercase().starts_with('n') {
-        let _ = std::fs::create_dir_all(&to);
-        let _ = std::fs::write(&declined, "asked once; `victory get-fsr` fetches them\r\n");
-        println!("Not downloaded. `victory get-fsr` does it later; the title runs without frame generation.");
-    } else if let Err(e) = fetch_fsr(&to) {
-        println!("{e:#}");
-    }
+    println!("Run scripts/get-nvidia-dlss.sh from the Protonida-NEXT repository; the title runs without DLSS and frame generation.");
 }
 
-/// `scripts\get-mfg-unlocker.ps1`, run by Windows PowerShell.
-const FETCH_MFG: &str = include_str!("../../../scripts/get-mfg-unlocker.ps1");
+/// Tells the user that AMD's FSR 3 files are missing.
+fn offer_fsr(card: &str) {
+    if card.is_empty() {
+        println!("FSR 3 frame generation is chosen, but AMD's FSR 3 files are missing; the title runs without frame generation.");
+    } else {
+        println!("This card ({card}) has no DLSS frame generation, and AMD's FSR 3 files are missing; the title runs without frame generation.");
+    }
+}
 
 /// The mod's DLL, under its own name: loaded by this program (main.rs, [`load_mfg`]), not by
 /// Windows in place of one of its own, so nothing is renamed or put beside the game.
 const MFG_DLL: &str = "MFGUnlocker.dll";
 
-/// Where `victory get-mfg` puts MFG Unlocker.
+/// Where `scripts/get-mfg-unlocker.sh` puts MFG Unlocker.
 fn mfg_home() -> Result<PathBuf> {
     Ok(home()?.join("mfg-unlocker"))
-}
-
-/// A GeForce RTX of the 20 or 30 series ("NVIDIA GeForce RTX 3080", "... RTX 2060 SUPER"): DLSS
-/// runs, DLSS Frame Generation only with MFG Unlocker. (Its model number is read as the layer
-/// reads it, past a mark in the name.) Not the workstation cards: an "RTX 2000 Ada Generation"
-/// runs DLSS Frame Generation itself (#312).
-fn older_rtx(name: &str) -> bool {
-    victory_hle::streamline::rtx_generation(name).is_some_and(|(series, workstation)| !workstation && matches!(series, 20 | 30))
-}
-
-/// Runs the fetcher: MFG Unlocker from its author's GitHub release into `to`.
-fn fetch_mfg(to: &Path) -> Result<()> {
-    std::fs::create_dir_all(to).with_context(|| format!("creating {}", to.display()))?;
-    let script = to.join("get-mfg-unlocker.ps1");
-    std::fs::write(&script, FETCH_MFG).with_context(|| format!("writing {}", script.display()))?;
-    let status = std::process::Command::new("powershell.exe")
-        .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
-        .arg(&script)
-        .arg("-To")
-        .arg(to)
-        .status()
-        .context("starting Windows PowerShell")?;
-    let _ = std::fs::remove_file(&script);
-    anyhow::ensure!(
-        status.success() && to.join(MFG_DLL).is_file(),
-        "MFG Unlocker did not arrive (see above); the game runs without it"
-    );
-    Ok(())
-}
-
-/// `victory get-mfg`: fetches it (F1's MFG UNLOCKER turns it on).
-pub(crate) fn get_mfg() -> Result<()> {
-    let to = mfg_home()?;
-    let _ = std::fs::remove_file(to.join("declined"));
-    fetch_mfg(&to)?;
-    println!("Turn it on in the game: F1, MFG UNLOCKER, ON (or `victory play --set VICTORY_MFG_UNLOCKER=1`).");
-    Ok(())
-}
-
-/// Asks once, on an RTX 20 or 30 card, whether to turn MFG Unlocker on. No is the default: it is
-/// someone else's mod, NVIDIA does not support what it does, and it was not tested here.
-/// `true`: turned on (saved in `menu_file`, as the F1 menu would).
-fn offer_mfg(card: &str, menu_file: &Path) -> bool {
-    let Ok(to) = mfg_home() else { return false };
-    let declined = to.join("declined");
-    if declined.exists() || !std::io::stdin().is_terminal() {
-        return false;
-    }
-    println!("This card ({card}) runs DLSS, but NVIDIA's DLSS frame generation only on RTX 40 and later.");
-    println!("MFG Unlocker, someone else's mod (github.com/dashdogy/MFG-Unlocker, MIT licence, about 5 MB),");
-    println!("unlocks it on RTX 20 and 30 cards. NVIDIA does not support that, and it was not tested with");
-    println!("this game. On, it is downloaded now and loaded by victory.exe at every start with DLSS frame");
-    println!("generation on or ready; F1, MFG UNLOCKER turns it off again. Off, the game uses AMD's FSR 3");
-    println!("frame generation (2x) on this card.");
-    print!("Turn MFG Unlocker on? [y/N] ");
-    let _ = std::io::stdout().flush();
-    let mut answer = String::new();
-    let _ = std::io::stdin().read_line(&mut answer);
-    let _ = std::fs::create_dir_all(&to);
-    if !answer.trim().to_ascii_lowercase().starts_with('y') {
-        let _ = std::fs::write(&declined, "asked once; F1, MFG UNLOCKER turns it on\r\n");
-        println!("Left off. F1, MFG UNLOCKER turns it on later.");
-        return false;
-    }
-    let mut text = std::fs::read_to_string(menu_file).unwrap_or_default();
-    if !text.is_empty() && !text.ends_with('\n') {
-        text.push_str("\r\n");
-    }
-    text.push_str("VICTORY_MFG_UNLOCKER=1\r\n");
-    if let Err(e) = std::fs::write(menu_file, text) {
-        println!("Could not save the choice ({e}); on for this start only.");
-    }
-    true
 }
 
 /// What FORCE 3X ON RTX 40 turns on in the start's settings: MFG Unlocker, and 3x frame
@@ -1134,17 +940,16 @@ fn force_mfg(s: &mut std::collections::BTreeMap<String, String>) {
     }
 }
 
-/// With MFG Unlocker on: the DLL, fetched first where it is missing (no question: turning it on
-/// was the choice). `None`: not there (the reason said).
+/// With MFG Unlocker on: the DLL, or `None` when it is missing (with instructions).
 fn mfg_dll() -> Option<PathBuf> {
     let to = mfg_home().ok()?;
     let dll = to.join(MFG_DLL);
     if !dll.is_file() {
-        println!("MFG UNLOCKER is on and not on this PC yet: downloading it.");
-        if let Err(e) = fetch_mfg(&to) {
-            println!("{e:#}");
-            return None;
-        }
+        println!(
+            "MFG UNLOCKER is on, but {} is missing: run scripts/get-mfg-unlocker.sh; the game runs without it.",
+            dll.display()
+        );
+        return None;
     }
     Some(dll)
 }
@@ -1178,13 +983,11 @@ pub(crate) fn load_mfg() {
     load_mfg_dll(&dll);
 }
 
-/// The same for `victory run` (what `scripts\play-nvidia.ps1` and the Steam program that runs
-/// it start): that launcher only puts the F1 menu's `VICTORY_MFG_UNLOCKER=1` into the
-/// environment and never named the DLL — that was `victory play`'s doing — so the mod was on in
-/// the settings and never loaded in a game started from the script. Loaded under the condition
+/// The same for `victory run`: direct starts only put the F1 menu's `VICTORY_MFG_UNLOCKER=1` into
+/// the environment and never named the DLL — that was `victory play`'s doing — so the mod was on
+/// in the settings and never loaded in a game started directly. Loaded under the condition
 /// `victory play` uses (#955, #1089: with `VICTORY_FRAMEGEN=1`, the one thing it unlocks), and
-/// with that off it is left out and not fetched either; the reason is said in this window and in
-/// the start's log.
+/// with that off it is left out; the reason is said in this window and in the start's log.
 pub(crate) fn load_mfg_from_menu() {
     let on = |k: &str| std::env::var(k).is_ok_and(|v| v.trim() == "1");
     if !on("VICTORY_MFG_UNLOCKER") {
@@ -1282,8 +1085,8 @@ fn prefer_hardware_rt(s: &mut BTreeMap<String, String>, card: impl FnOnce() -> b
 }
 
 /// [`prefer_hardware_rt`] on this process's environment, before the title starts: the one place
-/// both launchers go through (`victory play` and scripts\play-nvidia.ps1's `victory run`), and
-/// before anything reads `VICTORY_HW_RT` (the HLE module list, the translator).
+/// both `victory play` and `victory run` go through, and before anything reads `VICTORY_HW_RT`
+/// (the HLE module list, the translator).
 #[cfg(windows)]
 pub(crate) fn prefer_hardware_rt_env() {
     let names = ["VICTORY_BVH_BUILDER", "VICTORY_HW_RT", "VICTORY_RT_HARDWARE"];
@@ -1305,132 +1108,34 @@ fn read_shader_model(text: &str) -> Option<((u32, u32), Option<String>)> {
     Some(((major.parse().ok()?, minor.parse().ok()?), card.map(str::to_owned)))
 }
 
-/// Runs the fetcher: Microsoft's D3D12Core.dll from nuget.org into `to`.
-fn fetch_d3d12(to: &Path) -> Result<()> {
-    std::fs::create_dir_all(to).with_context(|| format!("creating {} (beside victory.exe)", to.display()))?;
-    let script = std::env::temp_dir().join(format!("victory-get-d3d12-{}.ps1", std::process::id()));
-    std::fs::write(&script, FETCH_D3D12).with_context(|| format!("writing {}", script.display()))?;
-    let status = std::process::Command::new("powershell.exe")
-        .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
-        .arg(&script)
-        .arg("-To")
-        .arg(to)
-        .status()
-        .context("starting Windows PowerShell")?;
-    let _ = std::fs::remove_file(&script);
-    anyhow::ensure!(
-        status.success() && to.join("D3D12Core.dll").is_file(),
-        "Microsoft's Direct3D 12 runtime did not arrive (see above)"
-    );
-    Ok(())
-}
-
-/// `victory get-d3d12`.
-pub(crate) fn get_d3d12() -> Result<()> {
-    fetch_d3d12(&d3d12_dir()?)
-}
-
 /// Makes sure the GPU runs the translated shaders' model (6.6) before the
-/// title starts: where Windows' own Direct3D 12 does not (Windows 10),
-/// Microsoft's newer runtime is fetched beside this program, after asking.
-/// Below 6.6 every pipeline is refused and the title closes within seconds,
-/// so a start that still cannot run it stops here, saying why.
+/// title starts. Below 6.6 every pipeline is refused and the title closes
+/// within seconds, so a start that cannot run it stops here, saying why.
 ///
-/// On Windows 10 the runtime is fetched even where its own reports 6.6 or
-/// more (an up-to-date driver says 6.8): Windows 10's own Direct3D 12
-/// refuses the root signatures the translated shaders need (descriptor
-/// heaps indexed directly), and the title closed a second after its first
-/// frame (2026-11-27, Windows 10 21H2 LTSC with an RTX 4060, issue #290;
-/// #123 and discussion #186 found the same refusal).
-///
-/// Under Wine and Proton nothing is checked or fetched: Wine says Windows 10,
-/// but its Direct3D 12 is vkd3d-proton, which never loads Microsoft's
-/// D3D12Core.dll and takes those root signatures (and the fetcher needs a
-/// PowerShell that Proton does not have, so it asked at every start).
+/// Under Wine and Proton nothing is checked: Wine says Windows 10, but its
+/// Direct3D 12 is vkd3d-proton, which never loads Microsoft's D3D12Core.dll
+/// and takes the root signatures the translated shaders need.
 fn check_shader_model() -> Result<()> {
     if crate::on_wine() {
         return Ok(());
     }
     let needed = victory_hle::streamline::SHADER_MODEL_NEEDED;
-    // None: no device was made at all (Windows 10 22H2 with main.rs's D3D12SDKVersion and no
-    // D3D12\ beside victory.exe), so there is no shader model to answer: fetch as below 6.6.
     let asked = shader_model();
     let on = asked.as_ref().and_then(|(_, card)| card.as_deref()).map(|c| format!(" on {c}")).unwrap_or_default();
-    let found = asked.map(|(model, _)| model);
+    let Some(found) = asked.map(|(model, _)| model) else { return Ok(()) };
+    if found >= needed {
+        return Ok(());
+    }
     let to = d3d12_dir()?;
-    let had = to.join("D3D12Core.dll").is_file();
-    let windows_10 = !had && crate::windows_build().is_some_and(|build| build < 22000);
-    if found.is_some_and(|found| found >= needed) && !windows_10 {
-        return Ok(());
-    }
-    if !had {
-        match found {
-            Some(found) if found < needed => {
-                println!("This PC's Direct3D 12 runs shader model {}.{}{on}, and the game's translated shaders need 6.6.", found.0, found.1);
-                println!("Windows 10's own Direct3D 12 stops at 6.5; Microsoft's newer runtime (the D3D12 Agility SDK)");
-                println!("runs 6.6.");
-            }
-            Some(_) => {
-                println!("This is Windows 10: its own Direct3D 12 refuses root signatures the game's translated shaders");
-                println!("need, and the game would close at the start. Microsoft's newer runtime (the D3D12 Agility SDK)");
-                println!("takes them.");
-            }
-            None => {
-                println!("No Direct3D 12 device could be made with this PC's own runtime, and the game's translated");
-                println!("shaders need shader model 6.6. Microsoft's newer runtime (the D3D12 Agility SDK) runs 6.6.");
-            }
-        }
-        println!("It is Microsoft's own, under Microsoft's licence, from nuget.org (about 22 MB, once),");
-        println!("and goes into {}.", to.display());
-        let yes = if std::io::stdin().is_terminal() {
-            print!("Download it now? [Y/n] ");
-            let _ = std::io::stdout().flush();
-            let mut answer = String::new();
-            let _ = std::io::stdin().read_line(&mut answer);
-            !answer.trim().to_ascii_lowercase().starts_with('n')
-        } else {
-            true
-        };
-        if yes {
-            match fetch_d3d12(&to) {
-                Ok(()) => {
-                    // This process is yet to load Direct3D 12: it asks for the file now there.
-                    crate::match_d3d12_core();
-                    match shader_model().map(|(model, _)| model) {
-                        Some(now) if now >= needed => {
-                            println!("Shader model {}.{} with Microsoft's runtime. Starting the game.", now.0, now.1);
-                            return Ok(());
-                        }
-                        Some(now) => {
-                            println!("With Microsoft's runtime the GPU{on} still runs shader model {}.{}.", now.0, now.1);
-                        }
-                        None => println!("With Microsoft's runtime still no Direct3D 12 device could be made."),
-                    }
-                }
-                Err(e) => println!("{e:#}"),
-            }
-        }
-    }
-    if found.is_some_and(|found| found >= needed) {
-        println!("Starting with Windows 10's own Direct3D 12: the game may close at the start.");
-        println!("`victory get-d3d12` fetches Microsoft's newer runtime later.");
-        return Ok(());
-    }
-    // No answer either way: the start goes on, as it always did, and the host's log says why.
-    let Some(now) = shader_model().map(|(model, _)| model).or(found) else { return Ok(()) };
-    if now >= needed {
-        return Ok(());
-    }
     anyhow::bail!(
         "this PC's Direct3D 12 runs shader model {}.{}{on}, and the game needs 6.6: every shader would be \
          refused and the game would close at once. {}",
-        now.0,
-        now.1,
+        found.0,
+        found.1,
         if to.join("D3D12Core.dll").is_file() {
             runtime_in_place_advice(crate::windows_build())
         } else {
-            "`victory get-d3d12` fetches Microsoft's newer runtime into D3D12 beside victory.exe; \
-             or use Windows 11"
+            "put Microsoft's D3D12 Agility SDK (D3D12Core.dll) into D3D12 beside victory.exe, or update the graphics driver"
                 .to_owned()
         }
     )
@@ -1526,32 +1231,6 @@ fn mark_path(home: &Path, program: &Path) -> Option<PathBuf> {
     let bytes = std::fs::read(program).ok()?;
     let hash = blake3::hash(&bytes).to_hex();
     Some(home.join("warmed").join(&hash.as_str()[..16]))
-}
-
-/// Keep paths as environment values when PowerShell starts the launcher again.
-fn set_restart(
-    settings: &mut BTreeMap<String, String>,
-    program: &Path,
-    exe: &Path,
-    options: &Play,
-) {
-    settings.insert(
-        "VICTORY_MENU_PLAY".to_owned(),
-        program.to_string_lossy().into_owned(),
-    );
-    settings.insert(
-        "VICTORY_MENU_EXE".to_owned(),
-        exe.to_string_lossy().into_owned(),
-    );
-    // The title can change the process directory. Relative config paths must still
-    // resolve from the directory in which the launcher was started.
-    if let Ok(cwd) = std::env::current_dir() {
-        settings.insert(
-            "VICTORY_MENU_CWD".to_owned(),
-            cwd.to_string_lossy().into_owned(),
-        );
-    }
-    settings.insert("VICTORY_MENU_ARGS".to_owned(), restart_args(options));
 }
 
 /// What a start needs once its settings are in the environment.
@@ -1675,18 +1354,7 @@ pub(crate) fn prepare(o: &Play) -> Result<Ready> {
             s.insert("VICTORY_FIDELITYFX_DIR".to_owned(), dir.to_string_lossy().into_owned());
         }
     }
-    // MFG Unlocker (F1, MFG UNLOCKER): DLSS frame generation on RTX 20 and 30 cards. Asked once
-    // on such a card with DLSS on, where the choice was never made and no mod DLL is beside us.
     let mods = mod_dlls(&here);
-    if s.contains_key("VICTORY_DLSS")
-        && !menu.iter().any(|(k, _)| k == "VICTORY_MFG_UNLOCKER")
-        && !s.contains_key("VICTORY_MFG_UNLOCKER")
-        && mods.is_empty()
-        && let Some(card) = victory_hle::streamline::adapter_name().filter(|c| older_rtx(c))
-        && offer_mfg(&card, &menu_file)
-    {
-        s.insert("VICTORY_MFG_UNLOCKER".to_owned(), "1".to_owned());
-    }
     // F1's FORCE 3X ON RTX 40 (`VICTORY_FORCE_MFG_RTX40=1`): MFG Unlocker on, and frame generation
     // at 3x where it was on at 2x. The layer still asks Streamline how many frames the card gives
     // and keeps 2x if the mod did not raise that (`streamline.rs`, "more frames asked").
@@ -1725,9 +1393,8 @@ pub(crate) fn prepare(o: &Play) -> Result<Ready> {
         println!("First start of this version of victory.exe: preloading shaders before the game starts.");
         println!("This can take a while and is recorded once it succeeds.");
     }
-    // Where the menu saves, and how it starts the title again: with this start's options.
+    // Where the menu saves its settings.
     s.insert("VICTORY_MENU_FILE".to_owned(), menu_file.to_string_lossy().into_owned());
-    set_restart(&mut s, &program, &exe, o);
     let log = log_file(&home.join("logs"))?;
     let console = if series_s { "series-s" } else { "series-x" };
     let line: Vec<String> = s.iter().map(|(k, v)| format!("{k}={v}")).collect();
@@ -1817,35 +1484,6 @@ pub(crate) fn apply_defaults() {
             std::env::set_var(k, v);
         }
     }
-}
-
-/// A PowerShell word holding `text` as it is.
-fn quoted(text: &str) -> String {
-    format!("'{}'", text.replace('\'', "''"))
-}
-
-/// The arguments the warm-up and the F1 menu's restarts start the title
-/// again with (`VICTORY_MENU_ARGS`, after `& $env:VICTORY_MENU_PLAY` in PowerShell):
-/// this start's own options, so those given on the command line (`--series-s`,
-/// `--dlss`, `--framegen`, `--set` ...) are kept. Values saved in the F1 menu
-/// still win over them, as at every start. A preload is not asked again.
-fn restart_args(o: &Play) -> String {
-    let mut args = vec!["play".to_owned(), "$env:VICTORY_MENU_EXE".to_owned()];
-    if o.series_s {
-        args.push("--series-s".to_owned());
-    }
-    args.extend(["--res".to_owned(), quoted(&o.res), "--dlss".to_owned(), quoted(&o.dlss)]);
-    if let Some(x) = o.framegen {
-        args.extend(["--framegen".to_owned(), x.to_string()]);
-    }
-    if o.framegen_ready && !o.no_framegen_ready {
-        args.push("--framegen-ready".to_owned());
-    }
-    args.extend(["--fg-type".to_owned(), quoted(&o.fg_type), "--fps".to_owned(), o.fps.to_string()]);
-    for more in &o.more {
-        args.extend(["--set".to_owned(), quoted(more)]);
-    }
-    args.join(" ")
 }
 
 /// The `VICTORY_...` variables to clear: every one but the kept paths.
@@ -2066,77 +1704,6 @@ mod tests {
         assert_eq!(
             gone,
             ["victory_framegen", "Victory_Fps", "victory_lowercase"]
-        );
-    }
-
-    #[test]
-    fn restart_arguments_keep_the_title_path_out_of_powershell_source() {
-        let launcher = Path::new(r"C:\Player’s files\victory.exe");
-        let title = Path::new(r"D:\Jeux 雪\Player's game.exe");
-        let mut settings = BTreeMap::new();
-        for (ready, disabled) in [(false, false), (true, false), (true, true)] {
-            let o = Play {
-                framegen_ready: ready,
-                no_framegen_ready: disabled,
-                ..options()
-            };
-            set_restart(&mut settings, launcher, title, &o);
-            assert_eq!(Path::new(&settings["VICTORY_MENU_PLAY"]), launcher);
-            assert_eq!(Path::new(&settings["VICTORY_MENU_EXE"]), title);
-            assert_eq!(
-                Path::new(&settings["VICTORY_MENU_CWD"]),
-                std::env::current_dir().unwrap()
-            );
-            let args = &settings["VICTORY_MENU_ARGS"];
-            assert!(args.starts_with("play $env:VICTORY_MENU_EXE "));
-            assert_eq!(
-                args.split_whitespace().any(|arg| arg == "--framegen-ready"),
-                ready && !disabled
-            );
-        }
-    }
-
-    #[test]
-    fn a_restart_keeps_the_options_of_the_command_line() {
-        use clap::Parser;
-        #[derive(clap::Parser)]
-        struct Line {
-            #[command(flatten)]
-            play: Play,
-        }
-        let first = [
-            "x", "--series-s", "--dlss", "performance", "--framegen", "2", "--fg-type", "dlss", "--set", "VICTORY_MFG_UNLOCKER=1", "--set",
-            "VICTORY_X=a b's", "--preload",
-        ];
-        let o = Line::try_parse_from(first).unwrap().play;
-        let args = restart_args(&o);
-        assert_eq!(
-            args,
-            r"play $env:VICTORY_MENU_EXE --series-s --res '1440' --dlss 'performance' --framegen 2 --fg-type 'dlss' --fps 1000 --set 'VICTORY_MFG_UNLOCKER=1' --set 'VICTORY_X=a b''s'"
-        );
-        // Read back as PowerShell reads it: the same options again, and no preload.
-        let mut words: Vec<String> = Vec::new();
-        let (mut word, mut open, mut chars) = (String::new(), false, args.chars().peekable());
-        while let Some(c) = chars.next() {
-            match c {
-                '\'' if open && chars.peek() == Some(&'\'') => {
-                    word.push('\'');
-                    chars.next();
-                }
-                '\'' => open = !open,
-                ' ' if !open => words.push(std::mem::take(&mut word)),
-                _ => word.push(c),
-            }
-        }
-        words.push(word);
-        assert_eq!(words[1], "$env:VICTORY_MENU_EXE");
-        let again = Line::try_parse_from(std::iter::once("x".to_owned()).chain(words.into_iter().skip(2))).unwrap().play;
-        assert_eq!(restart_args(&again), args);
-        assert!(o.preload && !again.preload);
-        let plain = Line::try_parse_from(["x"]).unwrap().play;
-        assert_eq!(
-            restart_args(&plain),
-            r"play $env:VICTORY_MENU_EXE --res '1440' --dlss 'quality' --fg-type 'auto' --fps 1000"
         );
     }
 
@@ -2526,20 +2093,6 @@ VICTORY_MENU_S_RES=360
         }
     }
 
-    /// MFG Unlocker is offered only to RTX 20 and 30 cards.
-    #[test]
-    fn cards_offered_mfg_unlocker() {
-        assert!(older_rtx("NVIDIA GeForce RTX 3080 Ti") && older_rtx("NVIDIA GeForce RTX 2060 SUPER") && older_rtx("NVIDIA GeForce RTX 3050 Laptop GPU"));
-        assert!(!older_rtx("NVIDIA GeForce RTX 5070") && !older_rtx("NVIDIA GeForce RTX 4090") && !older_rtx("NVIDIA GeForce GTX 1080"));
-        assert!(!older_rtx("NVIDIA RTX A2000") && !older_rtx("AMD Radeon RX 7900 XTX") && !older_rtx(""));
-        assert!(!older_rtx("NVIDIA RTX 2000 Ada Generation") && !older_rtx("NVIDIA RTX 3500 Ada Generation Laptop GPU"));
-        assert!(!older_rtx("NVIDIA RTX PRO 2000 Blackwell") && !older_rtx("Quadro RTX 5000"));
-        // A mark in the name (#1028).
-        assert!(older_rtx("NVIDIA GeForce RTX\u{2122} 3080") && !older_rtx("NVIDIA GeForce RTX\u{2122} 5080"));
-        // Ada workstation cards numbered 2000 and 3000 have DLSS Frame Generation of their own.
-        assert!(!older_rtx("NVIDIA RTX 2000 Ada Generation") && !older_rtx("NVIDIA RTX 3000 Ada Generation Laptop GPU"));
-    }
-
     /// `victory shader-model`'s answer is read as the model and the card asked, so that a
     /// refusal names the card it measured (#1035); an answer without a card line still reads.
     #[test]
@@ -2599,7 +2152,7 @@ VICTORY_MENU_S_RES=360
     #[test]
     fn controller_menu_mode_survives_startup_cleanup() {
         assert!(KEPT.contains(&"VICTORY_MENU_PAD"));
-        assert!(!KEPT.contains(&"VICTORY_MENU_ARGS"));
+        assert!(!KEPT.contains(&"VICTORY_MENU_FILE"));
     }
 
     #[test]

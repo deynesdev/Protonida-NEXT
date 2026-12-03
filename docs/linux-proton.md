@@ -160,12 +160,10 @@ these shaders.
 
 ## DLSS Super Resolution (checked without the title)
 
-`Get-NVIDIA-DLSS.cmd` and the built-in download run Windows PowerShell, which
-a Proton prefix does not have. `scripts/get-nvidia-dlss.sh` does the same on
-Linux (curl and python3): it fetches NVIDIA's Streamline release from NVIDIA's
-GitHub and puts the eight files and NVIDIA's licences where `victory.exe`
-looks, `%LOCALAPPDATA%\victory\nvidia-sdk\Streamline\bin\x64` in the prefix.
-With the files there the launcher does not try to download them.
+`scripts/get-nvidia-dlss.sh` (curl and python3) fetches NVIDIA's Streamline
+release from NVIDIA's GitHub and puts the eight files and NVIDIA's licences
+where `victory.exe` looks, `%LOCALAPPDATA%\victory\nvidia-sdk\Streamline\bin\x64`
+in the prefix.
 
 ```sh
 scripts/get-nvidia-dlss.sh "$HOME/Games/victory-prefix"
@@ -200,7 +198,7 @@ example `C:\users\steamuser\AppData\Local\victory\nvidia-sdk\Streamline\bin\x64`
 
 `scripts/get-mfg-unlocker.sh` fetches [MFG Unlocker](https://github.com/dashdogy/MFG-Unlocker)
 v1.7.2 into the prefix's `%LOCALAPPDATA%\victory\mfg-unlocker`, checked against
-the same SHA-256 values as `get-mfg-unlocker.ps1`. `upscaler-check` does not
+its pinned SHA-256 values. `upscaler-check` does not
 load the mod as `play` does, so for the check it was put beside `victory.exe`
 as `winmm.dll` with `WINEDLLOVERRIDES='winmm=n,b'` (same setup as above,
 2026-11-28):
@@ -321,12 +319,10 @@ ENABLE_GAMESCOPE_WSI=1 VK_LOADER_LAYERS_ENABLE=VK_LAYER_FROG_gamescope_wsi_x86_6
 
 ### Restart after warm-up
 
-After the first start of a new build the layer restarts the game once. The
-restart is a PowerShell command (`Start-Sleep 3; & victory.exe play ...`); here
-it never started the game again (Wine's `powershell.exe` is likely the reason,
-not checked), so to the player the game just ended. `--set
-VICTORY_WARMUP_RESTART=0` starts it without the restart; the frame rate after
-that was the same as after one.
+With `VICTORY_WARMUP_RESTART`, once the warm-up period elapses the menu shows a
+note asking you to start the launcher again yourself. `--set
+VICTORY_WARMUP_RESTART=0` disables the warm-up notice; the frame rate after
+that was the same as after a restart.
 
 ### Frame rate
 

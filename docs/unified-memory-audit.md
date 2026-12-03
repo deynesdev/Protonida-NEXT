@@ -904,9 +904,6 @@ Left of these two phases, and why:
   last list and slot that hold it do, and until then the title's
   `VirtualFree` still fails as it did. Waiting for the flights there
   belongs with turning `VICTORY_INPLACE` on, which nothing does yet.
-- **`scripts/play.ps1` was left as it is.** It holds the settings
-  `findings.md` was measured with; a comment now says what the other
-  launchers set beyond it.
 - **`findings.md` and the two READMEs were not corrected**: they are dated
   accounts of runs. Section 9 lists what in them no longer holds.
 

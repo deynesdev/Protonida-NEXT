@@ -336,20 +336,6 @@ one off is the first thing to try if you suspect the memory model for a
 problem, one switch at a time, and say which one made the difference when you
 report it at `https://github.com/SandBar-developer/VIctory-SandBar`.
 
-The script launcher `scripts\play-nvidia.ps1` starts `victory run` with its
-own list of settings, which does **not** include the memory model. To try it
-there, add the switches with `-More`:
-
-```powershell
-scripts\play-nvidia.ps1 -Exe 'D:\Games\MyDump\game_scarlett_master.exe' -More @{
-  VICTORY_HEAP_HOOKS='1'; VICTORY_ARENA_UPLOAD='1'; VICTORY_LAND_IN_PLACE='2'
-  VICTORY_POOL_MIRROR='1277'; VICTORY_POOL_MIRROR_TEXTURES='1'; VICTORY_POOL_BACK='0'
-  VICTORY_POOL_COHERENT='1'; VICTORY_POOL_COHERENT_DIFF='1'; VICTORY_POOL_COHERENT_NARROW='1'
-  VICTORY_NO_GUARDS='1'; VICTORY_COMING_AT_SUBMIT='1'
-  VICTORY_SUBMIT_FRAMES='2'; VICTORY_SUBMIT_DEPTH='128'
-  VICTORY_WINDOW_KB='256'; VICTORY_WINDOW_TAILS='1'; VICTORY_STREAM_BOUND='1' }
-```
-
 `VICTORY_MEMORY_MODEL=optimistic` (for `victory run`) sets only the first part
 of the model (arena upload, land in place), and only
 where they are not set by hand.
@@ -394,7 +380,7 @@ Other single measurements on the same machine are in the sections above
 
 Title thread priorities: `victory play` keeps the layer's default (the
 title's idle-priority threads raised to below normal), while
-`scripts\play.ps1` sets `VICTORY_TITLE_PRIORITIES=0` (as the title asks). One
+`VICTORY_TITLE_PRIORITIES=0` leaves them as the title asks. One
 run with the layer's default measured 23.2 fps against 22.4-22.5 fps with
 `=0`, within noise.
 

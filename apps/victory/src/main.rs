@@ -475,27 +475,6 @@ enum Command {
     /// menu, F3 the stats panel.
     #[cfg(windows)]
     Play(play::Play),
-    /// Fetch NVIDIA's DLSS and frame generation files from NVIDIA's GitHub
-    /// (about 70 MB) to where `play` looks for them.
-    #[cfg(windows)]
-    GetDlss,
-    /// Fetch AMD's FSR 3 frame generation files from AMD's GitHub (about
-    /// 30 MB) to where `play` looks for them: frame generation on cards
-    /// without DLSS frame generation.
-    #[cfg(windows)]
-    GetFsr,
-    /// Fetch Microsoft's newer Direct3D 12 runtime (D3D12Core.dll, about
-    /// 22 MB from nuget.org) into `D3D12` beside this program: Windows 10,
-    /// whose own Direct3D 12 does not run the translated shaders. `play`
-    /// does it by itself where it is needed.
-    #[cfg(windows)]
-    GetD3d12,
-    /// Fetch MFG Unlocker (someone else's mod, github.com/dashdogy/MFG-Unlocker,
-    /// about 5 MB): DLSS frame generation on RTX 20 and 30 cards, which NVIDIA
-    /// does not support. `play` loads it with F1's MFG UNLOCKER on, and fetches
-    /// it by itself then.
-    #[cfg(windows)]
-    GetMfg,
     /// Show the pads the game would read and, live, what each generic HID
     /// pad (a no-name USB pad and the like) sends: its button numbers, for
     /// `VICTORY_PAD_BUTTONS` in `victory-settings.txt`, its sticks and hat,
@@ -746,14 +725,6 @@ fn main() -> Result<()> {
         #[cfg(windows)]
         Command::Play(_) => unreachable!("handled above"),
         #[cfg(windows)]
-        Command::GetDlss => play::get_dlss(),
-        #[cfg(windows)]
-        Command::GetFsr => play::get_fsr(),
-        #[cfg(windows)]
-        Command::GetD3d12 => play::get_d3d12(),
-        #[cfg(windows)]
-        Command::GetMfg => play::get_mfg(),
-        #[cfg(windows)]
         Command::Pads { seconds } => {
             play::pad_settings();
             victory_hle::modules::gameinput::monitor_pads(seconds);
@@ -793,14 +764,13 @@ fn main() -> Result<()> {
             title_args,
         } => {
             victory_hle::runtime::set_title_args(title_args);
-            // MFG Unlocker named by the script launcher (`play-nvidia.ps1 -ForceMfg` sets
-            // VICTORY_MFG_UNLOCKER_DLL), loaded as `play` loads it: before the device and Streamline.
+            // MFG Unlocker named by a launcher (`VICTORY_MFG_UNLOCKER_DLL`),
+            // loaded as `play` loads it: before the device and Streamline.
             // MFG Unlocker when the F1 menu (or victory-settings.txt) turned it on: `victory play`
-            // names the DLL itself in `VICTORY_MFG_UNLOCKER_DLL`, while this path — what
-            // scripts\play-nvidia.ps1 and the Steam program that runs it use — only ever set
-            // `VICTORY_MFG_UNLOCKER=1`, so the mod was on in the settings and never loaded in the
-            // game. Only a start that runs the title loads it (`victory run` without `--execute`
-            // binds the image and stops).
+            // names the DLL itself in `VICTORY_MFG_UNLOCKER_DLL`, while this path — direct
+            // `victory run` starts — only ever set `VICTORY_MFG_UNLOCKER=1`, so the mod was on
+            // in the settings and never loaded in the game. Only a start that runs the title
+            // loads it (`victory run` without `--execute` binds the image and stops).
             // (A DLL the launcher names wins: one MFG Unlocker, not two.)
             #[cfg(windows)]
             if execute {

@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
-# Linux stand-in for scripts/get-mfg-unlocker.ps1, which needs Windows PowerShell. Fetches MFG
-# Unlocker (github.com/dashdogy/MFG-Unlocker, someone else's MIT-licensed mod, about 5 MB) into a
-# Wine/Proton prefix's %LOCALAPPDATA%\victory\mfg-unlocker, where victory.exe looks for it with
+# Fetches MFG Unlocker (github.com/dashdogy/MFG-Unlocker, someone else's MIT-licensed mod, about 5 MB)
+# into a Wine/Proton prefix's %LOCALAPPDATA%\victory\mfg-unlocker, where victory.exe looks for it with
 # F1's MFG UNLOCKER on. It lets DLSS Frame Generation run on GeForce RTX 20 and 30 cards, which
 # NVIDIA does not support; it is not part of this repository. Release v1.7.2 is pinned: the zip and
-# the DLL in it are checked against the same SHA-256 values as get-mfg-unlocker.ps1, and nothing
+# the DLL in it are checked against their pinned SHA-256 values, and nothing
 # else is kept but its licence and notices.
 #
 #   get-mfg-unlocker.sh <wine prefix>

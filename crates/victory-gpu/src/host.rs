@@ -16595,7 +16595,7 @@ struct Meter {
     #[cfg(feature = "diagnostics")]
     copy_stats_frames: u64,
     /// Every presented frame's length since the last long `frame times` line (diagnostics: for
-    /// the percentiles of `scripts\bench.ps1`), taken from [`Meter::intervals`].
+    /// frame-time percentiles), taken from [`Meter::intervals`].
     #[cfg(feature = "diagnostics")]
     each: FrameTimes,
     drawn: u64,
@@ -16646,8 +16646,8 @@ impl FrameTimes {
         }
     }
 
-    /// The `frame times` line of the frames since the last one, and starts again. Read by
-    /// `scripts\bench.ps1`: `each (0.1 ms): <lengths in tenths of a millisecond>`.
+    /// The `frame times` line of the frames since the last one, and starts again:
+    /// `each (0.1 ms): <lengths in tenths of a millisecond>`.
     fn line(&mut self) {
         let each = std::mem::take(&mut self.each);
         let started = self.since.replace(std::time::Instant::now());

@@ -86,7 +86,7 @@ finished lane now stops requesting bytes.
 
 Run the SDK-free checks with:
 
-```powershell
+```bash
 cargo test -p victory-formats --locked
 cargo test -p victory-hle --locked modules::dstorage::tests -- --test-threads=1
 cargo clippy -p victory-formats --all-targets --locked -- -D warnings
@@ -95,7 +95,7 @@ cargo clippy -p victory-formats --all-targets --locked -- -D warnings
 To reproduce the generated cases, obtain `tests/fixtures/bcpack-standalone.txt`
 from the Mandy revision above into a directory outside this repository, then:
 
-```powershell
+```bash
 python tools/gen_bcpack_goldens.py --fixture <outside-repo-fixture> --check
 ```
 

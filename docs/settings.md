@@ -5,13 +5,11 @@ README. Back to the [README](../README.md).
 
 ## Choosing a GPU on a PC with more than one
 
-If VIctory picks a different GPU than you intended, open PowerShell in the
-folder containing `victory.exe`. Set `VICTORY_ADAPTER` and launch from the same
-window.
+If VIctory picks a different GPU than you intended, set `VICTORY_ADAPTER` in
+the environment before launching `victory.exe`:
 
-```powershell
-$env:VICTORY_ADAPTER = 'RTX 5070 Ti'
-.\victory.exe
+```bash
+VICTORY_ADAPTER='RTX 5070 Ti' wine victory.exe
 ```
 
 Replace `RTX 5070 Ti` with a distinctive part of your GPU's name. VIctory
