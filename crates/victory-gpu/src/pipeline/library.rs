@@ -1681,18 +1681,59 @@ fn replace_library(dir: &Path, tmp: &Path) -> std::io::Result<bool> {
 /// Writes `bytes` to a temporary file beside `path`, then renames it over
 /// `path`: a reader never sees a part. Serialised so concurrent worker and
 /// shutdown saves do not race on the same staging file or target rename.
+/// Skipped when the file holds `bytes` already.
+///
+/// Under Wine the opening, closing and renaming are done by the server, one
+/// thread for the whole process, and while it waits on the disk every thread
+/// that asks it anything waits too. ext4 writes out a file's unwritten data
+/// when it is renamed over another (`auto_da_alloc`), in the thread that
+/// renames: the server. So the new file is flushed first, here, by this
+/// thread, and the server's rename finds nothing left to write; and a list
+/// unchanged since the last save is not written at all.
 fn write_atomically(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::collections::HashMap;
+    use std::io::Write as _;
     use std::sync::atomic::AtomicU64;
     static WRITING: Mutex<()> = Mutex::new(());
     static NEXT: AtomicU64 = AtomicU64::new(0);
+    /// What each file was last written with (or read holding) by this run.
+    static WRITTEN: Mutex<Option<HashMap<PathBuf, [u8; 32]>>> = Mutex::new(None);
     let _guard = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    let hash = *blake3::hash(bytes).as_bytes();
+    {
+        let mut written = WRITTEN.lock().unwrap_or_else(|e| e.into_inner());
+        let written = written.get_or_insert_default();
+        let before = written.get(path).copied().or_else(|| {
+            std::fs::read(path)
+                .ok()
+                .map(|old| *blake3::hash(&old).as_bytes())
+        });
+        if before == Some(hash) {
+            written.insert(path.to_owned(), hash);
+            return Ok(());
+        }
+    }
     let n = NEXT.fetch_add(1, Ordering::Relaxed);
     let mut name = path.file_name().unwrap_or_default().to_os_string();
     name.push(format!(".tmp-{}-{n}", std::process::id()));
     let tmp = path.with_file_name(name);
-    let res = std::fs::write(&tmp, bytes).and_then(|()| std::fs::rename(&tmp, path));
+    let res = std::fs::File::create(&tmp)
+        .and_then(|mut f| {
+            f.write_all(bytes)?;
+            if path.exists() {
+                f.sync_data()?;
+            }
+            Ok(())
+        })
+        .and_then(|()| std::fs::rename(&tmp, path));
     if res.is_err() {
         let _ = std::fs::remove_file(&tmp);
+    } else {
+        WRITTEN
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_or_insert_default()
+            .insert(path.to_owned(), hash);
     }
     res
 }

@@ -2010,6 +2010,8 @@ static PAD_DELIVERED_TS: AtomicU64 = AtomicU64::new(0);
 static WAS_MENU_OPEN: AtomicBool = AtomicBool::new(false);
 static USER_WANT_CAPTURE: AtomicBool = AtomicBool::new(true);
 static CAPTURED: AtomicBool = AtomicBool::new(false);
+#[cfg(windows)]
+static SEEN_RAW_SINCE_CAPTURE: AtomicBool = AtomicBool::new(false);
 static SWALLOW_LMB: AtomicBool = AtomicBool::new(false);
 static SWALLOW_RMB: AtomicBool = AtomicBool::new(false);
 static SWALLOW_MMB: AtomicBool = AtomicBool::new(false);
@@ -3228,13 +3230,22 @@ pub fn on_ui_mouse_move(
 
 #[cfg(windows)]
 pub fn on_ui_rbutton_down(
-    _hwnd: windows_sys::Win32::Foundation::HWND,
+    hwnd: windows_sys::Win32::Foundation::HWND,
     x: i32,
     y: i32,
     client_size: Option<(i32, i32)>,
 ) {
     let mode = current_ui_mode();
     if mode == UiMode::None {
+        if native_mouse_enabled()
+            && mouse_captured()
+            && !hwnd.is_null()
+            && GAME_HWND.load(Ordering::Relaxed) == hwnd as usize
+            && !SEEN_RAW_SINCE_CAPTURE.load(Ordering::Relaxed)
+        {
+            apply_effective_capture(hwnd, false, false);
+            apply_effective_capture(hwnd, true, false);
+        }
         return;
     }
     if mode == UiMode::Map {
@@ -3294,6 +3305,7 @@ pub fn apply_effective_capture(
     }
     RAW_DX.store(0, Ordering::Relaxed);
     RAW_DY.store(0, Ordering::Relaxed);
+    SEEN_RAW_SINCE_CAPTURE.store(false, Ordering::Relaxed);
     clear_map_inputs();
     let target_hwnd = if !hwnd.is_null() {
         GAME_HWND.store(hwnd as usize, Ordering::Relaxed);
@@ -3361,6 +3373,14 @@ pub fn on_client_lbutton_down(
         return false;
     }
     if !mouse_captured() {
+        apply_effective_capture(hwnd, true, true);
+        return true;
+    }
+    if !hwnd.is_null()
+        && GAME_HWND.load(Ordering::Relaxed) == hwnd as usize
+        && !SEEN_RAW_SINCE_CAPTURE.load(Ordering::Relaxed)
+    {
+        apply_effective_capture(hwnd, false, false);
         apply_effective_capture(hwnd, true, true);
         return true;
     }
@@ -3456,6 +3476,7 @@ pub fn on_raw_input(hwnd: windows_sys::Win32::Foundation::HWND, lparam: isize) {
     if raw.header.dwType != RIM_TYPEMOUSE {
         return;
     }
+    SEEN_RAW_SINCE_CAPTURE.store(true, Ordering::Relaxed);
     // SAFETY: `dwType == RIM_TYPEMOUSE`.
     let mouse = unsafe { &raw.data.mouse };
     if (mouse.usFlags & MOUSE_MOVE_ABSOLUTE) == 0 {

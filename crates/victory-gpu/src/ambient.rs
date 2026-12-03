@@ -315,6 +315,21 @@ fn chroma_scrub_for(env: Option<&std::ffi::OsStr>) -> bool {
     env.is_some_and(|v| v == "1")
 }
 
+/// `VICTORY_AMBIENT_FILTER=<level>` (off / `0` by default): filters neon
+/// green (`> 0.5`) and blue (`> 1.5`) garbage probes in addition to the
+/// baseline probe cleanup.
+fn filter() -> f32 {
+    static SET: OnceLock<f32> = OnceLock::new();
+    *SET.get_or_init(|| {
+        let set = std::env::var("VICTORY_AMBIENT_FILTER").unwrap_or_default();
+        let v = set.trim().parse().ok().filter(|v: &f32| v.is_finite() && *v >= 0.0).unwrap_or(0.0);
+        if v > 0.0 {
+            tracing::info!(filter = v, "probe colours taken as garbage (VICTORY_AMBIENT_FILTER)");
+        }
+        v
+    })
+}
+
 /// Strength and radius of the creases' shade.
 fn shade() -> [f32; 2] {
     static SET: OnceLock<[f32; 2]> = OnceLock::new();
@@ -331,7 +346,7 @@ fn shade() -> [f32; 2] {
 }
 
 const SOURCE: &str = r#"
-#define RS "RootConstants(num32BitConstants=14, b0), DescriptorTable(SRV(t0, flags=DESCRIPTORS_VOLATILE)), DescriptorTable(UAV(u0)), UAV(u1), UAV(u2)"
+#define RS "RootConstants(num32BitConstants=15, b0), DescriptorTable(SRV(t0, flags=DESCRIPTORS_VOLATILE)), DescriptorTable(UAV(u0)), UAV(u1), UAV(u2)"
 #define CX 64
 #define CY 36
 #define CELLS (CX * CY)
@@ -343,6 +358,7 @@ cbuffer Set : register(b0) {
     float follow; float most; float air; float once;
     uint chroma_scrub;
     float least;
+    float filter;
 };
 Texture2D<float> depth : register(t0);
 // Cells: the light they send out (then, at CELLS, the slow mean), from
@@ -637,6 +653,12 @@ void raise(uint3 at : SV_DispatchThreadID) {
         if (was.g > 2.5 * max(was.r, was.b) && was.g > 0.02) was = 0.0;
         if (was.r < 0.35 * min(was.g, was.b) && max(was.g, was.b) > 0.02) was = 0.0;
     }
+    if (filter > 0.5) {
+        bool bad = (was.g < 0.5 * min(was.r, was.b) && max(was.r, was.b) > 0.02)
+            || (was.g > 1.8 * max(was.r, was.b) && was.g > 0.05)
+            || (filter > 1.5 && was.b > 2.5 * was.g && was.b > was.r && was.b > 0.02);
+        if (bad) was = 0.0;
+    }
     // What the program left counts as far as it can be true: the sky's light
     // outdoors, not the blocks of other memory.
     float top = max(dot(found, LUMA) * most, 1e-6);
@@ -663,7 +685,7 @@ void raise(uint3 at : SV_DispatchThreadID) {
 
 /// The passes' root constants (the `Set` cbuffer of [`SOURCE`]), and the
 /// places in them of the band's top and floor (`most`, `least`).
-const WORDS: usize = 14;
+const WORDS: usize = 15;
 const MOST: usize = 9;
 const LEAST: usize = 13;
 
@@ -1148,6 +1170,7 @@ pub(crate) fn after(list: &HostList, role: Role, views: &Views) -> bool {
     words[11] = if once() { 1.0f32 } else { 0.0 }.to_bits();
     words[12] = u32::from(chroma_scrub());
     words[LEAST] = least.to_bits();
+    words[14] = filter().to_bits();
     let l = &list.list;
     // SAFETY: an open list with the heap of the views set; the title's
     // program has just used both views, so their textures are in the states

@@ -298,3 +298,7 @@ only to test a problem, and change it back if nothing improves.
 - **Too dark**: raise LIGHT ESTIMATE to 1, or use GRAY SHADOW LIFT.
 - **Odd colors in reflections**: turn REFLECTION ESTIMATE off.
 - **Picture broken after an update**: TOOLS > CLEAR SHADER CACHE, then RESET ALL TO PLAY DEFAULTS if it is still broken.
+
+### Extra environment switches
+
+- `VICTORY_AMBIENT_FILTER=<n>`: filters neon green (`> 0.5`, e.g. `1`) and blue (`> 1.5`, e.g. `2`) garbage indirect-light probes (off by default).
