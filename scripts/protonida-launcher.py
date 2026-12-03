@@ -82,10 +82,19 @@ PATHS = [
 ]
 
 
+def cache_is_empty(cfg: dict) -> bool:
+    """True when the shader cache holds nothing yet: a first start would build every shader while the game runs."""
+    try:
+        return not any(Path(cfg["cache_dir"]).iterdir())
+    except OSError:
+        return True
+
+
 def default_config() -> dict:
     cfg = {k: v for k, _, v in PATHS}
     cfg.update(BEST)
     cfg["extra_sets"] = ""
+    cfg["preload_first"] = cache_is_empty(cfg)
     return cfg
 
 
@@ -210,8 +219,12 @@ def preflight(cfg: dict) -> str | None:
     return None
 
 
-def prepare(cfg: dict) -> tuple[list[str], dict]:
-    """Makes the folders, wineserver and DLLs ready; returns the command and environment."""
+def prepare(cfg: dict, mode: str = "play") -> tuple[list[str], dict]:
+    """Makes the folders, wineserver and DLLs ready; returns the command and environment.
+
+    `mode`: "play" starts the game, "preload-play" makes every shader first (`play --preload`, about 20 minutes),
+    "preload" only makes the shaders (`victory.exe preload`, for the night before).
+    """
     for d in ("home_dir", "cache_dir"):
         Path(cfg[d]).mkdir(parents=True, exist_ok=True)
     data = Path(cfg["data_dir"])
@@ -238,9 +251,12 @@ def prepare(cfg: dict) -> tuple[list[str], dict]:
     if has_streamline(cfg):
         setup_nvapi(cfg, env)
     write_settings(cfg)
-    cmd = ["systemd-run", "--user", "--scope", "-q", "-p", f"MemoryMax={cfg['memory_max_gb']}G", "-p", "MemorySwapMax=0",
-           "wine", cfg["runtime"], "play", wine_path(cfg["game_exe"]), "--dlss", "off", "--no-framegen-ready",
-           "--set", "VICTORY_SKIP_BINK=1"]
+    cmd = ["systemd-run", "--user", "--scope", "-q", "-p", f"MemoryMax={cfg['memory_max_gb']}G", "-p", "MemorySwapMax=0", "wine", cfg["runtime"]]
+    if mode == "preload":
+        return cmd + ["preload", wine_path(str(Path(cfg["game_exe"]).parent))], env
+    cmd += ["play", wine_path(cfg["game_exe"]), "--dlss", "off", "--no-framegen-ready", "--set", "VICTORY_SKIP_BINK=1"]
+    if mode == "preload-play":
+        cmd.append("--preload")
     for line in cfg.get("extra_sets", "").splitlines():
         if "=" in line.strip():
             cmd += ["--set", line.strip()]
@@ -350,14 +366,18 @@ def run_gui() -> None:
             paths.set_child(pgrid)
             box.append(paths)
 
+            self.preload_first = Gtk.CheckButton(
+                label="Make every shader before the game starts (about 20 minutes; do it on a first start and after an update)")
+            box.append(self.preload_first)
             buttons = Gtk.Box(spacing=8)
+            self.run_btns = []
             for label, handler in (("Best for this laptop", self.on_best), ("Save", self.on_save),
-                                   ("Launch", self.on_launch), ("Stop", self.on_stop)):
+                                   ("Launch", self.on_launch), ("Preload only", self.on_preload), ("Stop", self.on_stop)):
                 b = Gtk.Button(label=label)
                 b.connect("clicked", handler)
                 buttons.append(b)
-                if label == "Launch":
-                    self.launch_btn = b
+                if label in ("Launch", "Preload only"):
+                    self.run_btns.append(b)
             box.append(buttons)
             self.status = Gtk.Label(label="Ready.", xalign=0, wrap=True)
             box.append(self.status)
@@ -376,6 +396,7 @@ def run_gui() -> None:
             for key, entry in self.entries.items():
                 entry.set_text(str(cfg.get(key, "")))
             self.extra.get_buffer().set_text(cfg.get("extra_sets", ""))
+            self.preload_first.set_active(bool(cfg.get("preload_first", False)))
             self.applying = False
 
         def collect(self):
@@ -385,6 +406,7 @@ def run_gui() -> None:
                 self.cfg[key] = entry.get_text().strip()
             buf = self.extra.get_buffer()
             self.cfg["extra_sets"] = buf.get_text(buf.get_start_iter(), buf.get_end_iter(), False)
+            self.cfg["preload_first"] = self.preload_first.get_active()
             return self.cfg
 
         def on_row(self, drop, _pspec, key):
@@ -414,15 +436,23 @@ def run_gui() -> None:
             self.status.set_label(f"Saved. Settings file: {path}")
 
         def on_launch(self, _b):
+            self.start("preload-play" if self.collect().get("preload_first") else "play")
+
+        def on_preload(self, _b):
+            self.start("preload")
+
+        def start(self, mode):
             cfg = self.collect()
             save_config(cfg)
             why = preflight(cfg)
             if why:
                 self.status.set_label(f"Not started: {why}")
                 return
-            cmd, env = prepare(cfg)
-            self.launch_btn.set_sensitive(False)
-            self.status.set_label("Starting… (first frames after ~30-45 s)")
+            cmd, env = prepare(cfg, mode)
+            for b in self.run_btns:
+                b.set_sensitive(False)
+            self.status.set_label("Making every shader (about 20 minutes; Stop keeps what is done)…" if mode != "play"
+                                  else "Starting… (first frames after ~30-45 s)")
             self.proc = start_and_watch(cmd, env, lambda l: GLib.idle_add(self.on_line, l),
                                         lambda c: GLib.idle_add(self.on_exit, c))
 
@@ -436,8 +466,9 @@ def run_gui() -> None:
 
         def on_exit(self, code):
             self.proc = None
-            self.launch_btn.set_sensitive(True)
-            self.status.set_label(f"Game ended (exit {code}).")
+            for b in self.run_btns:
+                b.set_sensitive(True)
+            self.status.set_label(f"Ended (exit {code}).")
             return False
 
         def on_stop(self, _b):
