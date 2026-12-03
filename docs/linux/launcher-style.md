@@ -51,12 +51,14 @@ Buttons are uppercase and tracked; everything else is sentence case.
 
 ## States
 
-The chip at the top left says what the launcher is doing: **Ready**, **Starting**, **Running**, **Preloading** or an error (**Not started**, **Ended (exit n)**); its dot takes the colour above. The chip beside it shows the shader cache size (or "empty"). The line under the buttons says why. While shaders are made the progress bar moves (indeterminate until the runtime reports a count).
+The chip at the top left says what the launcher is doing: **Ready**, **Starting**, **Running**, **Preloading** or an error (**Not started**, **Ended (exit n)**); its dot takes the colour above. The chip beside it shows the shader cache size (or "empty"). The line under the buttons says why. While shaders are made the bar is real, on the Play and Shaders pages: it is read from the runtime's own progress lines, says which of the two steps it is in (1 shaders, 2 pipelines), the percentage, the counts, and about how long is left (not before 3 % and 20 s, since an earlier guess is noise); it pulses only until the first line arrives. `python3 scripts/protonida-launcher.py --self-test` checks the parser against those lines.
 
 ## Pages
 
-The rail's icons, top to bottom: Play (the hero), Graphics (the F1 menu's settings, Best, Save, extra switches), Paths, Log; the arrow at the bottom makes every shader now.
+The rail's icons, top to bottom: Play (the hero), Graphics (the F1 menu's settings, Best, Save, extra switches), Shaders, Paths, Log.
+
+**Shaders** shows the cache folder, what it holds (shaders, pipelines, translated title), when anything in it last changed, and the last preload made from this launcher; it has the real progress bar, **Preload all shaders**, **Open folder** and **Clear shader cache** (asks first; it runs the runtime's own `clear-shaders`, which keeps saves, settings and the translated title).
 
 ## Not done yet
 
-A determinate preload progress bar, the Background image field under Paths, a first-run check that names what is missing, an icon of its own, a light theme (not planned: the look is night only). Track UI in `PLAN.md`.
+A first-run check that names what is missing, an icon of its own, a light theme (not planned: the look is night only). Track UI in `PLAN.md`.

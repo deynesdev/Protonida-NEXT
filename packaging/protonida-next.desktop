@@ -5,4 +5,6 @@ Comment=Launch Protonida-NEXT (Xbox Series title on Linux, Wine + vkd3d-proton)
 Exec=/usr/bin/python3 @REPO@/scripts/protonida-launcher.py
 Icon=applications-games
 Terminal=false
+StartupNotify=true
+StartupWMClass=dev.protonida.NextLauncher
 Categories=Game;
