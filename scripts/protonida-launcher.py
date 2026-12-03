@@ -16,6 +16,7 @@ import os
 import shutil
 import subprocess
 import sys
+import re
 import threading
 import time
 from pathlib import Path
@@ -25,6 +26,27 @@ REPO = Path(__file__).resolve().parents[1]
 BASE = HOME / ".local" / "share" / "protonida-next"
 CONFIG = HOME / ".config" / "protonida-next" / "launcher.json"
 SETTINGS_NAME = "victory-settings.txt"
+
+# The one table every size, radius and colour of the window comes from (build_css); the same numbers
+# are written down in docs/linux/launcher-style.md. Change a look here, nowhere else.
+STYLE = {
+    # Shape: every button, drop-down, entry and text field is r_control; cards and panels r_card;
+    # check marks r_mark; only progress bars and scroll handles are round (r_pill).
+    "r_mark": 4, "r_control": 8, "r_card": 12, "r_pill": 999,
+    # Control heights: small, medium (the default), large (the Play button).
+    "h_sm": 32, "h_md": 36, "h_lg": 48,
+    # Spacing, a 4 px grid.
+    "s4": 4, "s8": 8, "s12": 12, "s16": 16, "s24": 24,
+    # Type sizes in px.
+    "group": 11, "caption": 12, "secondary": 13, "body": 14, "lead": 16, "section": 20, "title": 28,
+    # Colour: dark graphite, one accent.
+    "ground": "#0f1115", "ground2": "#171a20",
+    "fg": "#f1f3f5", "fg2": "rgba(241,243,245,0.70)", "fg3": "rgba(241,243,245,0.50)",
+    "fill1": "rgba(255,255,255,0.04)", "fill2": "rgba(255,255,255,0.07)", "fill3": "rgba(255,255,255,0.11)",
+    "line": "rgba(255,255,255,0.08)", "line2": "rgba(255,255,255,0.13)",
+    "accent": "#26b5a6", "accent_hover": "#3cc8b9", "accent_on": "#04201d", "accent_fg": "#6fe0d3", "accent_soft": "rgba(38,181,166,0.22)",
+    "bad": "#ef6b63", "bad_soft": "rgba(239,107,99,0.18)",
+}
 
 # (label, key, [(value, label), ...]); the first choice is the default.
 ROWS = [
@@ -308,37 +330,174 @@ def stop_group(proc: subprocess.Popen, grace: float = 5.0) -> None:
     threading.Thread(target=kill_later, daemon=True).start()
 
 
+def build_css() -> str:
+    """The launcher's stylesheet, made from STYLE only: no size, radius or colour is typed anywhere else.
+
+    docs/linux/launcher-style.md is the written form of the same table."""
+    t = STYLE
+    return f"""
+window, .root {{ background: {t['ground']}; color: {t['fg']}; font-size: {t['body']}px; }}
+.fg2 {{ color: {t['fg2']}; }}
+.caption {{ font-size: {t['caption']}px; color: {t['fg3']}; }}
+.secondary {{ font-size: {t['secondary']}px; color: {t['fg2']}; }}
+.section {{ font-size: {t['section']}px; font-weight: 600; }}
+.title {{ font-size: {t['title']}px; font-weight: 700; }}
+.group-label {{ font-size: {t['group']}px; font-weight: 700; letter-spacing: 1.2px; color: {t['fg3']}; }}
+.page {{ padding: {t['s24']}px; }}
+.card {{ background: {t['fill1']}; border: 1px solid {t['line']}; border-radius: {t['r_card']}px; padding: {t['s16']}px; }}
+.chip {{ background: {t['fill2']}; border-radius: {t['r_control']}px; padding: {t['s4']}px {t['s8']}px; font-size: {t['caption']}px; color: {t['fg2']}; }}
+.chip.running, .chip.preloading {{ background: {t['accent_soft']}; color: {t['accent_fg']}; }}
+.chip.bad {{ background: {t['bad_soft']}; color: {t['bad']}; }}
+button, dropdown > button, entry, textview, stackswitcher button {{ border-radius: {t['r_control']}px; }}
+button {{ min-height: {t['h_md']}px; padding: 0 {t['s16']}px; font-size: {t['body']}px; border: 1px solid {t['line2']};
+         background: {t['fill2']}; background-image: none; box-shadow: none; color: {t['fg']}; }}
+button:hover {{ background: {t['fill3']}; }}
+button:disabled {{ opacity: 0.45; }}
+button.primary {{ background: {t['accent']}; border-color: {t['accent']}; color: {t['accent_on']}; font-weight: 700; }}
+button.primary:hover {{ background: {t['accent_hover']}; }}
+button.danger {{ color: {t['bad']}; }}
+button.danger:hover {{ background: {t['bad_soft']}; }}
+headerbar {{ background: {t['ground']}; border-bottom: 1px solid {t['line']}; box-shadow: none; min-height: {t['h_lg'] + t['s8']}px; padding: 0 {t['s16']}px; }}
+windowcontrols button, headerbar button.titlebutton {{ min-height: {t['h_sm']}px; min-width: {t['h_sm']}px; padding: 0; background: transparent; border: none; color: {t['fg2']}; }}
+windowcontrols button:hover, headerbar button.titlebutton:hover {{ background: {t['fill3']}; }}
+button.lg {{ min-height: {t['h_lg']}px; font-size: {t['lead']}px; letter-spacing: 1.2px; padding: 0 {t['s24']}px; }}
+button.sm {{ min-height: {t['h_sm']}px; padding: 0 {t['s12']}px; font-size: {t['secondary']}px; }}
+dropdown > button {{ min-height: {t['h_md']}px; padding: 0 {t['s12']}px; }}
+entry, textview {{ background: {t['fill2']}; border: 1px solid {t['line2']}; color: {t['fg']}; min-height: {t['h_md']}px; }}
+entry {{ padding: 0 {t['s12']}px; }}
+textview text {{ background: transparent; color: {t['fg']}; }}
+textview {{ padding: {t['s8']}px; }}
+entry:focus-within, dropdown > button:focus, button:focus-visible {{ outline: 2px solid {t['accent_soft']}; outline-offset: 0; }}
+checkbutton check {{ border-radius: {t['r_mark']}px; min-width: {t['s16']}px; min-height: {t['s16']}px; background: {t['fill2']}; border: 1px solid {t['line2']}; }}
+checkbutton check:checked {{ background: {t['accent']}; border-color: {t['accent']}; color: {t['accent_on']}; }}
+stackswitcher {{ border-bottom: 1px solid {t['line']}; padding: 0 {t['s24']}px; }}
+stackswitcher button {{ background: transparent; border: none; border-radius: 0; color: {t['fg3']}; min-height: {t['h_lg']}px;
+                        padding: 0 {t['s16']}px; font-weight: 600; border-bottom: 2px solid transparent; }}
+stackswitcher button:checked {{ color: {t['fg']}; border-bottom-color: {t['accent']}; background: transparent; }}
+stackswitcher button:hover {{ color: {t['fg2']}; }}
+progressbar trough {{ background: {t['fill2']}; min-height: {t['s8']}px; border-radius: {t['r_pill']}px; border: none; }}
+progressbar progress {{ background: {t['accent']}; min-height: {t['s8']}px; border-radius: {t['r_pill']}px; border: none; }}
+popover contents {{ background: {t['ground2']}; border: 1px solid {t['line2']}; border-radius: {t['r_card']}px; }}
+popover modelbutton, popover row {{ border-radius: {t['r_mark']}px; }}
+scrollbar slider {{ border-radius: {t['r_pill']}px; background: {t['fill3']}; min-width: {t['s8']}px; }}
+"""
+
+
+def preset_summary(cfg: dict) -> str:
+    """One line for the Play page: what a start would run, from the settings on the Graphics page."""
+    def label(key: str) -> str:
+        for _, k, choices in ROWS:
+            if k == key:
+                return dict(choices).get(cfg.get(key, ""), cfg.get(key, "")).split(" (")[0]
+        return ""
+    console = label("VICTORY_MENU_CONSOLE")
+    size = label("VICTORY_MENU_S_RES") if cfg.get("VICTORY_MENU_CONSOLE") == "series-s" else label("VICTORY_MENU_RES")
+    return f"{console} · {size} · DLSS {label('VICTORY_MENU_DLSS').lower()} · ray tracing {label('VICTORY_MENU_RT').lower()}"
+
+
+def version() -> str:
+    try:
+        for line in (REPO / "Cargo.toml").read_text().splitlines():
+            if line.startswith("version"):
+                return "v" + line.split('"')[1]
+    except (OSError, IndexError):
+        pass
+    m = re.search(r"protonida-next-(\d+\.\d+\.\d+)", str(load_config().get("runtime", "")))
+    return "v" + m.group(1) if m else ""
+
+
 def run_gui() -> None:
     import gi
     gi.require_version("Gtk", "4.0")
-    from gi.repository import GLib, Gtk
+    gi.require_version("Gdk", "4.0")
+    from gi.repository import Gdk, GLib, Gtk
+
+    def css_class(widget, *names):
+        for n in names:
+            widget.add_css_class(n)
+        return widget
+
+    def page(*children) -> "Gtk.ScrolledWindow":
+        box = css_class(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=STYLE["s16"]), "page")
+        for c in children:
+            box.append(c)
+        scroll = Gtk.ScrolledWindow(vexpand=True, hexpand=True)
+        scroll.set_child(box)
+        return scroll
+
+    def card(*children, spacing=STYLE["s12"]) -> "Gtk.Box":
+        box = css_class(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=spacing), "card")
+        for c in children:
+            box.append(c)
+        return box
+
+    def group_label(text):
+        return css_class(Gtk.Label(label=text.upper(), xalign=0), "group-label")
 
     class Window(Gtk.ApplicationWindow):
         def __init__(self, app):
             super().__init__(application=app, title="Protonida-NEXT")
-            self.set_default_size(720, 860)
+            self.set_default_size(760, 820)
             self.cfg = load_config()
             self.proc = None
             self.applying = False
-            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-            for side in ("top", "bottom", "start", "end"):
-                getattr(box, f"set_margin_{side}")(14)
-            scroll = Gtk.ScrolledWindow(vexpand=True)
-            scroll.set_child(box)
-            self.set_child(scroll)
+            self.pulse_id = 0
+            settings = Gtk.Settings.get_default()
+            settings.set_property("gtk-application-prefer-dark-theme", True)
+            provider = Gtk.CssProvider()
+            provider.load_from_string(build_css())
+            Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 
-            frame = Gtk.Frame(label="Graphics (the game's F1 menu; F1 in game changes them too)")
-            grid = Gtk.Grid(column_spacing=12, row_spacing=8)
-            for side in ("top", "bottom", "start", "end"):
-                getattr(grid, f"set_margin_{side}")(10)
-            frame.set_child(grid)
-            box.append(frame)
+            root = css_class(Gtk.Box(orientation=Gtk.Orientation.VERTICAL), "root")
+            self.set_child(root)
+
+            # Header bar: the name, the version of this build, and the state (the window's own title is left empty).
+            bar = Gtk.HeaderBar()
+            bar.set_title_widget(Gtk.Box())
+            name = Gtk.Box(spacing=STYLE["s12"])
+            name.append(css_class(Gtk.Label(label="Protonida-NEXT", xalign=0), "section"))
+            name.append(css_class(Gtk.Label(label=version(), valign=Gtk.Align.CENTER), "chip"))
+            bar.pack_start(name)
+            self.state = css_class(Gtk.Label(label="Ready", valign=Gtk.Align.CENTER), "chip")
+            bar.pack_end(self.state)
+            self.set_titlebar(bar)
+
+            self.stack = Gtk.Stack(vexpand=True, transition_type=Gtk.StackTransitionType.CROSSFADE)
+            switcher = Gtk.StackSwitcher(stack=self.stack, halign=Gtk.Align.FILL)
+            root.append(switcher)
+            root.append(self.stack)
+
+            # Play
+            self.summary = css_class(Gtk.Label(label="", xalign=0), "section")
+            self.status = css_class(Gtk.Label(label="Ready.", xalign=0, wrap=True), "secondary")
+            self.progress = Gtk.ProgressBar(visible=False)
+            self.play_btn = css_class(Gtk.Button(label="PLAY", hexpand=True), "primary", "lg")
+            self.play_btn.connect("clicked", self.on_launch)
+            self.stop_btn = css_class(Gtk.Button(label="STOP"), "danger", "lg")
+            self.stop_btn.connect("clicked", self.on_stop)
+            playrow = Gtk.Box(spacing=STYLE["s8"])
+            playrow.append(self.play_btn)
+            playrow.append(self.stop_btn)
+            self.preload_first = Gtk.CheckButton(label="Make every shader before the game starts (about 20 minutes)")
+            hint = css_class(Gtk.Label(label="Do it on a first start and after an update; the game stutters while it builds shaders otherwise.",
+                                       xalign=0, wrap=True), "caption")
+            self.preload_btn = css_class(Gtk.Button(label="Preload only"), "sm")
+            self.preload_btn.connect("clicked", self.on_preload)
+            row = Gtk.Box(spacing=STYLE["s8"])
+            row.append(self.preload_btn)
+            self.run_btns = [self.play_btn, self.preload_btn]
+            play = page(group_label("Next start"), card(self.summary, playrow, self.progress, self.status),
+                        group_label("Shaders"), card(self.preload_first, hint, row, spacing=STYLE["s8"]))
+            self.stack.add_titled(play, "play", "Play")
+
+            # Graphics
+            grid = Gtk.Grid(column_spacing=STYLE["s16"], row_spacing=STYLE["s8"])
             self.drops = {}
             for i, (label, key, choices) in enumerate(ROWS):
                 drop = Gtk.DropDown.new_from_strings([c[1] for c in choices])
                 drop.set_hexpand(True)
                 drop.connect("notify::selected", self.on_row, key)
-                grid.attach(Gtk.Label(label=label, xalign=0), 0, i, 1, 1)
+                grid.attach(css_class(Gtk.Label(label=label, xalign=0), "secondary"), 0, i, 1, 1)
                 grid.attach(drop, 1, i, 1, 1)
                 self.drops[key] = drop
             self.streamline = dlss_ready(self.cfg)
@@ -348,45 +507,65 @@ def run_gui() -> None:
                 note += "\nDLSS: needs the Streamline SDK beside victory.exe and Proton 11.0's nvapi (Steam) here (stays off)."
             else:
                 note += "\nDLSS: use it with Series S (render size picks the mode). Series X with DLSS is slow (3-9 fps) and lost the device once in 7 runs here (textures corrupted before 2026-12-03)."
-            grid.attach(Gtk.Label(label=note, xalign=0, wrap=True), 0, len(ROWS), 2, 1)
-
-            box.append(Gtk.Label(label="Extra --set switches (VAR=value per line)", xalign=0))
+            note_label = css_class(Gtk.Label(label=note, xalign=0, wrap=True), "caption")
             self.extra = Gtk.TextView(monospace=True)
-            self.extra.set_size_request(-1, 60)
-            box.append(self.extra)
+            self.extra.set_size_request(-1, 64)
+            gbuttons = Gtk.Box(spacing=STYLE["s8"])
+            for label, handler, extra in (("Best for this laptop", self.on_best, "primary"), ("Save", self.on_save, None)):
+                b = css_class(Gtk.Button(label=label), "sm")
+                if extra:
+                    b.add_css_class(extra)
+                b.connect("clicked", handler)
+                gbuttons.append(b)
+            gfoot = css_class(Gtk.Label(label="The game's F1 menu changes these too.", xalign=0), "caption")
+            self.stack.add_titled(page(gbuttons, group_label("Graphics"), card(grid, note_label, gfoot),
+                                       group_label("Extra --set switches (VAR=value per line)"), card(self.extra)), "graphics", "Graphics")
 
-            paths = Gtk.Expander(label="Paths")
-            pgrid = Gtk.Grid(column_spacing=12, row_spacing=6)
+            # Paths
+            pgrid = Gtk.Grid(column_spacing=STYLE["s16"], row_spacing=STYLE["s8"])
             self.entries = {}
             for i, (key, label, _) in enumerate(PATHS):
                 entry = Gtk.Entry(hexpand=True)
-                pgrid.attach(Gtk.Label(label=label, xalign=0), 0, i, 1, 1)
+                pgrid.attach(css_class(Gtk.Label(label=label, xalign=0), "secondary"), 0, i, 1, 1)
                 pgrid.attach(entry, 1, i, 1, 1)
                 self.entries[key] = entry
-            paths.set_child(pgrid)
-            box.append(paths)
+            save_paths = css_class(Gtk.Button(label="Save", halign=Gtk.Align.START), "sm")
+            save_paths.connect("clicked", self.on_save)
+            self.stack.add_titled(page(group_label("Where things are"), card(pgrid), save_paths), "paths", "Paths")
 
-            self.preload_first = Gtk.CheckButton(
-                label="Make every shader before the game starts (about 20 minutes; do it on a first start and after an update)")
-            box.append(self.preload_first)
-            buttons = Gtk.Box(spacing=8)
-            self.run_btns = []
-            for label, handler in (("Best for this laptop", self.on_best), ("Save", self.on_save),
-                                   ("Launch", self.on_launch), ("Preload only", self.on_preload), ("Stop", self.on_stop)):
-                b = Gtk.Button(label=label)
-                b.connect("clicked", handler)
-                buttons.append(b)
-                if label in ("Launch", "Preload only"):
-                    self.run_btns.append(b)
-            box.append(buttons)
-            self.status = Gtk.Label(label="Ready.", xalign=0, wrap=True)
-            box.append(self.status)
+            # Log
             self.log = Gtk.TextView(editable=False, monospace=True, vexpand=True)
-            self.log.set_size_request(-1, 220)
-            box.append(self.log)
+            self.log.set_size_request(-1, 360)
+            self.stack.add_titled(page(group_label("Output of the running game"), card(self.log)), "log", "Log")
+
             self.lines = []
             self.apply(self.cfg)
 
+        # --- state shown to the player -------------------------------------------------
+        def set_state(self, name: str, text: str):
+            for c in ("running", "preloading", "bad"):
+                self.state.remove_css_class(c)
+            if name != "ready":
+                self.state.add_css_class(name)
+            self.state.set_label(text)
+
+        def start_pulse(self):
+            self.progress.set_visible(True)
+            def pulse():
+                self.progress.pulse()
+                return True
+            self.pulse_id = GLib.timeout_add(120, pulse)
+
+        def stop_pulse(self):
+            if self.pulse_id:
+                GLib.source_remove(self.pulse_id)
+                self.pulse_id = 0
+            self.progress.set_visible(False)
+
+        def refresh_summary(self):
+            self.summary.set_label(preset_summary(self.collect()))
+
+        # --- settings <-> widgets -------------------------------------------------------
         def apply(self, cfg):
             self.applying = True
             for _, key, choices in ROWS:
@@ -398,6 +577,7 @@ def run_gui() -> None:
             self.extra.get_buffer().set_text(cfg.get("extra_sets", ""))
             self.preload_first.set_active(bool(cfg.get("preload_first", False)))
             self.applying = False
+            self.refresh_summary()
 
         def collect(self):
             for _, key, choices in ROWS:
@@ -423,18 +603,20 @@ def run_gui() -> None:
             elif cfg["VICTORY_MENU_PRESET"] != "custom":
                 cfg["VICTORY_MENU_PRESET"] = "custom"
                 self.apply(cfg)
+            self.refresh_summary()
 
         def on_best(self, _b):
             cfg = self.collect()
             cfg.update(BEST)
             self.apply(cfg)
-            self.status.set_label("Best measured settings for this laptop selected (Save or Launch to keep them).")
+            self.status.set_label("Best measured settings for this laptop selected (Save or Play to keep them).")
 
         def on_save(self, _b):
             save_config(self.collect())
             path = write_settings(self.cfg)
             self.status.set_label(f"Saved. Settings file: {path}")
 
+        # --- running ---------------------------------------------------------------------
         def on_launch(self, _b):
             self.start("preload-play" if self.collect().get("preload_first") else "play")
 
@@ -447,12 +629,18 @@ def run_gui() -> None:
             why = preflight(cfg)
             if why:
                 self.status.set_label(f"Not started: {why}")
+                self.set_state("bad", "Not started")
                 return
             cmd, env = prepare(cfg, mode)
             for b in self.run_btns:
                 b.set_sensitive(False)
-            self.status.set_label("Making every shader (about 20 minutes; Stop keeps what is done)…" if mode != "play"
-                                  else "Starting… (first frames after ~30-45 s)")
+            if mode == "play":
+                self.status.set_label("Starting… (first frames after ~30-45 s)")
+                self.set_state("running", "Starting")
+            else:
+                self.status.set_label("Making every shader (about 20 minutes; Stop keeps what is done)…")
+                self.set_state("preloading", "Preloading")
+                self.start_pulse()
             self.proc = start_and_watch(cmd, env, lambda l: GLib.idle_add(self.on_line, l),
                                         lambda c: GLib.idle_add(self.on_exit, c))
 
@@ -462,13 +650,17 @@ def run_gui() -> None:
             self.log.get_buffer().set_text("\n".join(self.lines[-300:]))
             if "fps," in line:
                 self.status.set_label(line.split("victory_gpu::host: ")[-1][:160])
+                self.stop_pulse()
+                self.set_state("running", "Running")
             return False
 
         def on_exit(self, code):
             self.proc = None
+            self.stop_pulse()
             for b in self.run_btns:
                 b.set_sensitive(True)
             self.status.set_label(f"Ended (exit {code}).")
+            self.set_state("ready" if code == 0 else "bad", "Ready" if code == 0 else f"Ended (exit {code})")
             return False
 
         def on_stop(self, _b):
@@ -483,7 +675,25 @@ def run_gui() -> None:
     app.run([sys.argv[0]])
 
 
+def check_style() -> int:
+    """`--check-style`: fails if the stylesheet has a number or colour that STYLE does not hold, so the look cannot drift."""
+    css = build_css()
+    known_px = {str(v) for k, v in STYLE.items() if isinstance(v, int)}
+    known_px |= {str(STYLE["h_lg"] + STYLE["s8"])}  # header bar height
+    bad = [m for m in re.findall(r"(?<![\w.#])(\d+(?:\.\d+)?)px", css) if m not in known_px]
+    colours = {v.lower() for v in STYLE.values() if isinstance(v, str)}
+    bad += [m for m in re.findall(r"#[0-9a-fA-F]{3,8}\b|rgba?\([^)]*\)", css) if m.lower() not in colours]
+    # Hand-written letter-spacing is the only allowed literal (1.2px, 2px outline, 1px border are widths, not sizes).
+    bad = [b for b in bad if b not in ("1", "2", "1.2")]
+    for b in bad:
+        print(f"style value not in STYLE: {b}")
+    print("style ok" if not bad else f"{len(bad)} stray value(s)")
+    return 1 if bad else 0
+
+
 def main() -> None:
+    if "--check-style" in sys.argv:
+        sys.exit(check_style())
     if "--write-settings-only" in sys.argv:
         print(write_settings(load_config()))
         return
