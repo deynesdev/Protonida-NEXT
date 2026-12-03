@@ -1,0 +1,25 @@
+name: Nightly
+
+# Exhaustive tests too slow for every pull request (about 26 minutes each). Run daily on main
+# and by hand from the Actions tab. Add a test here only after marking it #[ignore = "..."].
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  slow-tests:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: Exhaustive legacy-multiply oracle test
+        run: cargo test --locked -p victory-shader --lib -- --ignored oracle64::legacy_mul_forms_are_exact
