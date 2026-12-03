@@ -477,7 +477,7 @@ enum Command {
     Play(play::Play),
     /// Show the pads the game would read and, live, what each generic HID
     /// pad (a no-name USB pad and the like) sends: its button numbers, for
-    /// `VICTORY_PAD_BUTTONS` in `victory-settings.txt`, its sticks and hat,
+    /// `VICTORY_PAD_BUTTONS` in `sandbar-settings.txt`, its sticks and hat,
     /// and the console pad's buttons they make.
     #[cfg(windows)]
     Pads {
