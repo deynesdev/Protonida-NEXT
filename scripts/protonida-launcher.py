@@ -30,22 +30,34 @@ SETTINGS_NAME = "victory-settings.txt"
 # The one table every size, radius and colour of the window comes from (build_css); the same numbers
 # are written down in docs/linux/launcher-style.md. Change a look here, nowhere else.
 STYLE = {
-    # Shape: every button, drop-down, entry and text field is r_control; cards and panels r_card;
-    # check marks r_mark; only progress bars and scroll handles are round (r_pill).
-    "r_mark": 4, "r_control": 8, "r_card": 12, "r_pill": 999,
-    # Control heights: small, medium (the default), large (the Play button).
-    "h_sm": 32, "h_md": 36, "h_lg": 48,
+    # Shape: every button, chip, tab, progress bar and single-line field is a full pill (r_pill); panels, the
+    # side rail and pop-overs are r_panel; check marks r_mark. A text area (many lines) takes r_panel.
+    "r_mark": 6, "r_pill": 999, "r_panel": 24,
+    # Control heights: small, medium (the default), large (Play, Stop, Customize, the rail's icons).
+    "h_sm": 32, "h_md": 40, "h_lg": 48,
     # Spacing, a 4 px grid.
-    "s4": 4, "s8": 8, "s12": 12, "s16": 16, "s24": 24,
-    # Type sizes in px.
-    "group": 11, "caption": 12, "secondary": 13, "body": 14, "lead": 16, "section": 20, "title": 28,
-    # Colour: dark graphite, one accent.
-    "ground": "#0f1115", "ground2": "#171a20",
-    "fg": "#f1f3f5", "fg2": "rgba(241,243,245,0.70)", "fg3": "rgba(241,243,245,0.50)",
-    "fill1": "rgba(255,255,255,0.04)", "fill2": "rgba(255,255,255,0.07)", "fill3": "rgba(255,255,255,0.11)",
-    "line": "rgba(255,255,255,0.08)", "line2": "rgba(255,255,255,0.13)",
-    "accent": "#26b5a6", "accent_hover": "#3cc8b9", "accent_on": "#04201d", "accent_fg": "#6fe0d3", "accent_soft": "rgba(38,181,166,0.22)",
-    "bad": "#ef6b63", "bad_soft": "rgba(239,107,99,0.18)",
+    "s4": 4, "s8": 8, "s12": 12, "s16": 16, "s24": 24, "s40": 40,
+    # Type sizes in px: group label, caption, secondary, body, lead, section, title, hero (the big name).
+    "group": 11, "caption": 12, "secondary": 13, "body": 14, "lead": 16, "section": 20, "title": 28, "hero": 76,
+    "font": "Montserrat, Cantarell, sans-serif",
+    # Letter spacing in px (hero name, group labels, buttons) and line widths (borders, focus ring).
+    "track_hero": 2, "track_wide": 1.6, "track": 0.8, "w_line": 1, "w_focus": 2,
+    # Colour: Vice City night, glass panels over the scene, hot pink as the accent, sunset orange and cyan for state.
+    "ground": "#0d0716", "glass": "rgba(20,8,40,0.58)", "panel": "rgba(16,6,32,0.84)", "glass2": "rgba(255,255,255,0.10)",
+    "dim_left": "rgba(9,3,22,0.84)", "dim_right": "rgba(9,3,22,0.10)",
+    "fg": "#ffffff", "fg2": "rgba(255,255,255,0.74)", "fg3": "rgba(255,255,255,0.52)",
+    "fill1": "rgba(255,255,255,0.05)", "fill2": "rgba(255,255,255,0.09)", "fill3": "rgba(255,255,255,0.15)",
+    "line": "rgba(255,255,255,0.10)", "line2": "rgba(255,255,255,0.16)",
+    "accent": "#ff3d9a", "accent_hover": "#ff63b0", "accent_on": "#ffffff", "accent_soft": "rgba(255,61,154,0.30)",
+    "sunset": "#ffa24a", "sunset_soft": "rgba(255,162,74,0.24)",
+    "cyan": "#2de2cf", "cyan_soft": "rgba(45,226,207,0.20)",
+    "bad": "#ff5a5f", "bad_soft": "rgba(255,90,95,0.22)",
+}
+
+# The scene behind the window is drawn by draw_scene (nothing from the game is used or stored). Its colours:
+SCENE = {
+    "sky": ["#10062a", "#3b0e5e", "#b8287a", "#ff6f5e"], "sun": ["#ffe27a", "#ff7a8a", "#ff3d9a"],
+    "far": "#2e0f52", "near": "#170727", "sea": ["#2b0b4c", "#0a0414"], "palm": "#08020f", "glow": "#ff3d9a",
 }
 
 # (label, key, [(value, label), ...]); the first choice is the default.
@@ -101,6 +113,7 @@ PATHS = [
     ("home_dir", "VICTORY_HOME (settings, logs)", str(BASE / "home")),
     ("xcl_home", "Protonida-NEXT home (llvm-mingw, nvidia-sdk)", str(BASE)),
     ("memory_max_gb", "Memory cap (GB)", "20"),
+    ("background", "Background image (optional, your own file)", ""),
 ]
 
 
@@ -110,6 +123,17 @@ def cache_is_empty(cfg: dict) -> bool:
         return not any(Path(cfg["cache_dir"]).iterdir())
     except OSError:
         return True
+
+
+def dir_size_gb(path: str) -> float:
+    total = 0
+    for root, _dirs, files in os.walk(path):
+        for f in files:
+            try:
+                total += os.lstat(os.path.join(root, f)).st_size
+            except OSError:
+                pass
+    return total / 1e9
 
 
 def default_config() -> dict:
@@ -336,51 +360,141 @@ def build_css() -> str:
     docs/linux/launcher-style.md is the written form of the same table."""
     t = STYLE
     return f"""
-window, .root {{ background: {t['ground']}; color: {t['fg']}; font-size: {t['body']}px; }}
+window {{ background: transparent; }}
+.root {{ border-radius: {t['r_panel']}px; background: {t['ground']}; color: {t['fg']}; font-family: {t['font']}; font-size: {t['body']}px; }}
+.dim {{ background-image: linear-gradient(90deg, {t['dim_left']}, {t['dim_right']}); }}
 .fg2 {{ color: {t['fg2']}; }}
 .caption {{ font-size: {t['caption']}px; color: {t['fg3']}; }}
 .secondary {{ font-size: {t['secondary']}px; color: {t['fg2']}; }}
-.section {{ font-size: {t['section']}px; font-weight: 600; }}
-.title {{ font-size: {t['title']}px; font-weight: 700; }}
-.group-label {{ font-size: {t['group']}px; font-weight: 700; letter-spacing: 1.2px; color: {t['fg3']}; }}
-.page {{ padding: {t['s24']}px; }}
-.card {{ background: {t['fill1']}; border: 1px solid {t['line']}; border-radius: {t['r_card']}px; padding: {t['s16']}px; }}
-.chip {{ background: {t['fill2']}; border-radius: {t['r_control']}px; padding: {t['s4']}px {t['s8']}px; font-size: {t['caption']}px; color: {t['fg2']}; }}
-.chip.running, .chip.preloading {{ background: {t['accent_soft']}; color: {t['accent_fg']}; }}
-.chip.bad {{ background: {t['bad_soft']}; color: {t['bad']}; }}
-button, dropdown > button, entry, textview, stackswitcher button {{ border-radius: {t['r_control']}px; }}
-button {{ min-height: {t['h_md']}px; padding: 0 {t['s16']}px; font-size: {t['body']}px; border: 1px solid {t['line2']};
-         background: {t['fill2']}; background-image: none; box-shadow: none; color: {t['fg']}; }}
+.lead {{ font-size: {t['lead']}px; color: {t['fg2']}; }}
+.section {{ font-size: {t['section']}px; font-weight: 700; }}
+.hero {{ font-size: {t['hero']}px; font-weight: 900; letter-spacing: {t['track_hero']}px; }}
+.group-label {{ font-size: {t['group']}px; font-weight: 700; letter-spacing: {t['track_wide']}px; color: {t['fg3']}; }}
+.page {{ padding: {t['s24']}px {t['s40']}px; }}
+.card {{ background: {t['panel']}; border: {t['w_line']}px solid {t['line']}; border-radius: {t['r_panel']}px; padding: {t['s16']}px {t['s24']}px; }}
+.rail {{ background: {t['glass']}; border: {t['w_line']}px solid {t['line']}; border-radius: {t['r_panel']}px; padding: {t['s12']}px {t['s8']}px; margin: {t['s24']}px 0 {t['s24']}px {t['s24']}px; }}
+.chip {{ background: {t['glass']}; border: {t['w_line']}px solid {t['line']}; border-radius: {t['r_pill']}px; padding: {t['s8']}px {t['s16']}px; font-size: {t['caption']}px; font-weight: 600; color: {t['fg2']}; }}
+.dot {{ min-width: {t['s8']}px; min-height: {t['s8']}px; border-radius: {t['r_pill']}px; background: {t['fg3']}; }}
+.dot.ready, .dot.running {{ background: {t['cyan']}; }}
+.dot.preloading {{ background: {t['sunset']}; }}
+.dot.bad {{ background: {t['bad']}; }}
+button {{ min-height: {t['h_md']}px; padding: 0 {t['s24']}px; border-radius: {t['r_pill']}px; font-size: {t['secondary']}px; font-weight: 700; letter-spacing: {t['track']}px;
+         border: {t['w_line']}px solid {t['line2']}; background: {t['glass']}; background-image: none; box-shadow: none; color: {t['fg']}; }}
 button:hover {{ background: {t['fill3']}; }}
 button:disabled {{ opacity: 0.45; }}
-button.primary {{ background: {t['accent']}; border-color: {t['accent']}; color: {t['accent_on']}; font-weight: 700; }}
+button.primary {{ background: {t['accent']}; border-color: {t['accent']}; color: {t['accent_on']}; }}
 button.primary:hover {{ background: {t['accent_hover']}; }}
 button.danger {{ color: {t['bad']}; }}
 button.danger:hover {{ background: {t['bad_soft']}; }}
-headerbar {{ background: {t['ground']}; border-bottom: 1px solid {t['line']}; box-shadow: none; min-height: {t['h_lg'] + t['s8']}px; padding: 0 {t['s16']}px; }}
-windowcontrols button, headerbar button.titlebutton {{ min-height: {t['h_sm']}px; min-width: {t['h_sm']}px; padding: 0; background: transparent; border: none; color: {t['fg2']}; }}
-windowcontrols button:hover, headerbar button.titlebutton:hover {{ background: {t['fill3']}; }}
-button.lg {{ min-height: {t['h_lg']}px; font-size: {t['lead']}px; letter-spacing: 1.2px; padding: 0 {t['s24']}px; }}
-button.sm {{ min-height: {t['h_sm']}px; padding: 0 {t['s12']}px; font-size: {t['secondary']}px; }}
-dropdown > button {{ min-height: {t['h_md']}px; padding: 0 {t['s12']}px; }}
-entry, textview {{ background: {t['fill2']}; border: 1px solid {t['line2']}; color: {t['fg']}; min-height: {t['h_md']}px; }}
-entry {{ padding: 0 {t['s12']}px; }}
+button.lg {{ min-height: {t['h_lg']}px; font-size: {t['body']}px; padding: 0 {t['s24']}px; }}
+button.sm {{ min-height: {t['h_sm']}px; padding: 0 {t['s16']}px; font-size: {t['caption']}px; }}
+button.icon {{ min-width: {t['h_lg']}px; min-height: {t['h_lg']}px; padding: 0; background: transparent; border-color: transparent; color: {t['fg2']}; }}
+button.icon:hover {{ background: {t['fill3']}; color: {t['fg']}; }}
+button.icon:checked {{ background: {t['accent']}; color: {t['accent_on']}; }}
+button.window {{ min-width: {t['h_sm']}px; min-height: {t['h_sm']}px; padding: 0; background: {t['glass']}; }}
+dropdown > button {{ min-height: {t['h_md']}px; padding: 0 {t['s16']}px; font-weight: 500; letter-spacing: 0; }}
+entry {{ background: {t['fill2']}; border: {t['w_line']}px solid {t['line2']}; border-radius: {t['r_pill']}px; color: {t['fg']}; min-height: {t['h_md']}px; padding: 0 {t['s16']}px; }}
+textview {{ background: {t['panel']}; border: {t['w_line']}px solid {t['line2']}; border-radius: {t['r_panel']}px; color: {t['fg']}; padding: {t['s12']}px; }}
 textview text {{ background: transparent; color: {t['fg']}; }}
-textview {{ padding: {t['s8']}px; }}
-entry:focus-within, dropdown > button:focus, button:focus-visible {{ outline: 2px solid {t['accent_soft']}; outline-offset: 0; }}
-checkbutton check {{ border-radius: {t['r_mark']}px; min-width: {t['s16']}px; min-height: {t['s16']}px; background: {t['fill2']}; border: 1px solid {t['line2']}; }}
+entry:focus-within, dropdown > button:focus, button:focus-visible {{ outline: {t['w_focus']}px solid {t['accent_soft']}; outline-offset: 0; }}
+checkbutton check {{ border-radius: {t['r_mark']}px; min-width: {t['s16']}px; min-height: {t['s16']}px; background: {t['fill2']}; border: {t['w_line']}px solid {t['line2']}; }}
 checkbutton check:checked {{ background: {t['accent']}; border-color: {t['accent']}; color: {t['accent_on']}; }}
-stackswitcher {{ border-bottom: 1px solid {t['line']}; padding: 0 {t['s24']}px; }}
-stackswitcher button {{ background: transparent; border: none; border-radius: 0; color: {t['fg3']}; min-height: {t['h_lg']}px;
-                        padding: 0 {t['s16']}px; font-weight: 600; border-bottom: 2px solid transparent; }}
-stackswitcher button:checked {{ color: {t['fg']}; border-bottom-color: {t['accent']}; background: transparent; }}
-stackswitcher button:hover {{ color: {t['fg2']}; }}
 progressbar trough {{ background: {t['fill2']}; min-height: {t['s8']}px; border-radius: {t['r_pill']}px; border: none; }}
 progressbar progress {{ background: {t['accent']}; min-height: {t['s8']}px; border-radius: {t['r_pill']}px; border: none; }}
-popover contents {{ background: {t['ground2']}; border: 1px solid {t['line2']}; border-radius: {t['r_card']}px; }}
+popover contents {{ background: {t['ground']}; border: {t['w_line']}px solid {t['line2']}; border-radius: {t['r_panel']}px; }}
 popover modelbutton, popover row {{ border-radius: {t['r_mark']}px; }}
+tooltip {{ border-radius: {t['r_pill']}px; }}
 scrollbar slider {{ border-radius: {t['r_pill']}px; background: {t['fill3']}; min-width: {t['s8']}px; }}
 """
+
+
+def _rgb(h: str) -> tuple:
+    return tuple(int(h[i:i + 2], 16) / 255 for i in (1, 3, 5))
+
+
+def draw_scene(cr, w: float, h: float) -> None:
+    """A Vice City sunset drawn from nothing but shapes: sky, striped sun, skyline, sea, palms. Deterministic."""
+    import math
+    import random
+    import cairo
+    rnd = random.Random(6)
+    horizon = h * 0.66
+    sky = cairo.LinearGradient(0, 0, 0, horizon)
+    for pos, col in zip((0, 0.45, 0.78, 1), SCENE["sky"]):
+        sky.add_color_stop_rgb(pos, *_rgb(col))
+    cr.set_source(sky)
+    cr.rectangle(0, 0, w, horizon)
+    cr.fill()
+    for _ in range(70):
+        cr.set_source_rgba(1, 1, 1, rnd.uniform(0.15, 0.6))
+        cr.arc(rnd.uniform(0, w), rnd.uniform(0, horizon * 0.5), rnd.uniform(0.5, 1.4), 0, 2 * math.pi)
+        cr.fill()
+    # The sun, with the bars cut out of its lower half.
+    cx, cy, r = w * 0.70, horizon - min(w, h) * 0.10, min(w, h) * 0.24
+    cr.push_group()
+    sun = cairo.LinearGradient(0, cy - r, 0, cy + r)
+    for pos, col in zip((0, 0.5, 1), SCENE["sun"]):
+        sun.add_color_stop_rgb(pos, *_rgb(col))
+    cr.set_source(sun)
+    cr.arc(cx, cy, r, 0, 2 * math.pi)
+    cr.fill()
+    cr.set_operator(cairo.OPERATOR_DEST_OUT)
+    for i in range(7):
+        y = cy - r * 0.30 + i * r * 0.14
+        cr.rectangle(cx - r, y, 2 * r, r * (0.02 + i * 0.016))
+        cr.fill()
+    cr.pop_group_to_source()
+    cr.paint()
+    # Two layers of skyline.
+    for colour, top, lo, hi in ((SCENE["far"], 0.06, 14, 34), (SCENE["near"], 0.11, 22, 56)):
+        cr.set_source_rgb(*_rgb(colour))
+        x = -10.0
+        while x < w:
+            bw, bh = rnd.uniform(lo, hi), rnd.uniform(0.02, top) * h
+            cr.rectangle(x, horizon - bh, bw, bh + 2)
+            if rnd.random() < 0.18:
+                cr.rectangle(x + bw / 2 - 1, horizon - bh - rnd.uniform(8, 26), 2, 30)
+            cr.fill()
+            x += bw + rnd.uniform(0, 6)
+    # Sea, with the sun's reflection.
+    sea = cairo.LinearGradient(0, horizon, 0, h)
+    sea.add_color_stop_rgb(0, *_rgb(SCENE["sea"][0]))
+    sea.add_color_stop_rgb(1, *_rgb(SCENE["sea"][1]))
+    cr.set_source(sea)
+    cr.rectangle(0, horizon, w, h - horizon)
+    cr.fill()
+    gr, gg, gb = _rgb(SCENE["glow"])
+    for i in range(14):
+        y = horizon + 6 + i * i * 1.6
+        half = r * (0.9 - i * 0.045)
+        if half <= 0 or y > h:
+            break
+        cr.set_source_rgba(gr, gg, gb, 0.5 - i * 0.03)
+        cr.rectangle(cx - half, y, 2 * half, 2 + i * 0.5)
+        cr.fill()
+
+    def palm(x: float, base: float, height: float, lean: float) -> None:
+        cr.set_source_rgb(*_rgb(SCENE["palm"]))
+        top = (x + lean, base - height)
+        cr.move_to(x - 7, base)
+        cr.curve_to(x - 5, base - height * 0.5, x + lean * 0.4 - 3, base - height * 0.8, top[0] - 2, top[1])
+        cr.line_to(top[0] + 2, top[1])
+        cr.curve_to(x + lean * 0.4 + 3, base - height * 0.8, x + 5, base - height * 0.5, x + 7, base)
+        cr.close_path()
+        cr.fill()
+        reach = height * 0.42
+        for ang in (-170, -145, -118, -90, -62, -35, -10, 15, 160):
+            a = math.radians(ang)
+            ex, ey = top[0] + math.cos(a) * reach, top[1] + math.sin(a) * reach * 0.7 + reach * 0.35
+            c1 = (top[0] + math.cos(a) * reach * 0.5, top[1] + math.sin(a) * reach * 0.7 - reach * 0.3)
+            c2 = (top[0] + math.cos(a) * reach * 0.85, top[1] + math.sin(a) * reach * 0.7 - reach * 0.1)
+            cr.move_to(*top)
+            cr.curve_to(*c1, *c2, ex, ey)
+            cr.curve_to(c2[0], c2[1] + reach * 0.12, c1[0], c1[1] + reach * 0.1, *top)
+            cr.fill()
+
+    palm(w * 0.955, h * 1.02, h * 0.60, -w * 0.035)
+    palm(w * 0.905, h * 1.02, h * 0.40, w * 0.02)
 
 
 def preset_summary(cfg: dict) -> str:
@@ -417,7 +531,7 @@ def run_gui() -> None:
             widget.add_css_class(n)
         return widget
 
-    def page(*children) -> "Gtk.ScrolledWindow":
+    def page(*children, hero=False) -> "Gtk.ScrolledWindow":
         box = css_class(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=STYLE["s16"]), "page")
         for c in children:
             box.append(c)
@@ -434,64 +548,126 @@ def run_gui() -> None:
     def group_label(text):
         return css_class(Gtk.Label(label=text.upper(), xalign=0), "group-label")
 
+    def icon_button(icon, tip, handler=None, toggle=False):
+        b = Gtk.ToggleButton() if toggle else Gtk.Button()
+        b.set_icon_name(icon)
+        b.set_tooltip_text(tip)
+        css_class(b, "icon")
+        if handler:
+            b.connect("toggled" if toggle else "clicked", handler)
+        return b
+
+    def chip(text, dot=False):
+        box = css_class(Gtk.Box(spacing=STYLE["s8"], valign=Gtk.Align.CENTER), "chip")
+        d = css_class(Gtk.Box(valign=Gtk.Align.CENTER), "dot") if dot else None
+        if d:
+            box.append(d)
+        label = Gtk.Label(label=text)
+        box.append(label)
+        return box, label, d
+
     class Window(Gtk.ApplicationWindow):
         def __init__(self, app):
             super().__init__(application=app, title="Protonida-NEXT")
-            self.set_default_size(760, 820)
+            self.set_default_size(1100, 700)
+            self.set_decorated(False)
             self.cfg = load_config()
             self.proc = None
             self.applying = False
             self.pulse_id = 0
-            settings = Gtk.Settings.get_default()
-            settings.set_property("gtk-application-prefer-dark-theme", True)
+            Gtk.Settings.get_default().set_property("gtk-application-prefer-dark-theme", True)
             provider = Gtk.CssProvider()
             provider.load_from_string(build_css())
             Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 
-            root = css_class(Gtk.Box(orientation=Gtk.Orientation.VERTICAL), "root")
-            self.set_child(root)
+            # The scene (your own picture if one is set under Paths, else the drawn one), a dim layer, then the interface.
+            overlay = css_class(Gtk.Overlay(), "root")
+            self.set_child(overlay)
+            self.scene = Gtk.DrawingArea(hexpand=True, vexpand=True)
+            self.scene.set_draw_func(lambda _a, cr, w, h: draw_scene(cr, w, h))
+            self.picture = Gtk.Picture(hexpand=True, vexpand=True, content_fit=Gtk.ContentFit.COVER, visible=False)
+            overlay.set_child(self.scene)
+            overlay.add_overlay(self.picture)
+            dim = css_class(Gtk.Box(), "dim")
+            dim.set_can_target(False)
+            overlay.add_overlay(dim)
+            ui = Gtk.Box()
+            overlay.add_overlay(ui)
 
-            # Header bar: the name, the version of this build, and the state (the window's own title is left empty).
-            bar = Gtk.HeaderBar()
-            bar.set_title_widget(Gtk.Box())
-            name = Gtk.Box(spacing=STYLE["s12"])
-            name.append(css_class(Gtk.Label(label="Protonida-NEXT", xalign=0), "section"))
-            name.append(css_class(Gtk.Label(label=version(), valign=Gtk.Align.CENTER), "chip"))
-            bar.pack_start(name)
-            self.state = css_class(Gtk.Label(label="Ready", valign=Gtk.Align.CENTER), "chip")
-            bar.pack_end(self.state)
-            self.set_titlebar(bar)
+            # Side rail: one icon per page, the current page filled with the accent; shader preload at the bottom.
+            self.stack = Gtk.Stack(vexpand=True, hexpand=True, transition_type=Gtk.StackTransitionType.CROSSFADE)
+            rail = css_class(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=STYLE["s8"], valign=Gtk.Align.FILL), "rail")
+            self.nav = {}
+            first = None
+            for name, icon, tip in (("play", "input-gaming-symbolic", "Play"), ("graphics", "view-grid-symbolic", "Graphics"),
+                                    ("paths", "preferences-system-symbolic", "Paths"), ("log", "utilities-terminal-symbolic", "Log")):
+                b = icon_button(icon, tip, lambda btn, n=name: self.on_nav(n, btn), toggle=True)
+                if first is None:
+                    first = b
+                else:
+                    b.set_group(first)
+                rail.append(b)
+                self.nav[name] = b
+            rail.append(Gtk.Box(vexpand=True))
+            rail.append(icon_button("view-refresh-symbolic", "Make every shader now (about 20 minutes)", self.on_preload))
+            ui.append(rail)
 
-            self.stack = Gtk.Stack(vexpand=True, transition_type=Gtk.StackTransitionType.CROSSFADE)
-            switcher = Gtk.StackSwitcher(stack=self.stack, halign=Gtk.Align.FILL)
-            root.append(switcher)
-            root.append(self.stack)
+            main = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True)
+            ui.append(main)
+            # Top bar: state, shader cache, build; drag the window by it.
+            top = Gtk.Box(spacing=STYLE["s8"])
+            for side in ("top", "start", "end"):
+                getattr(top, f"set_margin_{side}")(STYLE["s24"] if side != "start" else STYLE["s40"])
+            top.set_margin_end(STYLE["s24"])
+            self.state_chip, self.state_label, self.state_dot = chip("Ready", dot=True)
+            self.state_dot.add_css_class("ready")
+            self.cache_chip, self.cache_label, _ = chip("")
+            build_chip, _, _ = chip(f"Protonida-NEXT {version()}".strip())
+            for c in (self.state_chip, self.cache_chip, Gtk.Box(hexpand=True), build_chip):
+                top.append(c)
+            for icon, tip, handler in (("window-minimize-symbolic", "Minimize", lambda _b: self.minimize()),
+                                       ("window-close-symbolic", "Close", lambda _b: self.close())):
+                b = css_class(Gtk.Button(icon_name=icon, tooltip_text=tip), "window")
+                b.connect("clicked", handler)
+                top.append(b)
+            handle = Gtk.WindowHandle()
+            handle.set_child(top)
+            main.append(handle)
+            main.append(self.stack)
 
-            # Play
-            self.summary = css_class(Gtk.Label(label="", xalign=0), "section")
-            self.status = css_class(Gtk.Label(label="Ready.", xalign=0, wrap=True), "secondary")
-            self.progress = Gtk.ProgressBar(visible=False)
-            self.play_btn = css_class(Gtk.Button(label="PLAY", hexpand=True), "primary", "lg")
+            # Play: the hero.
+            tag = css_class(Gtk.Label(label="NEXT · XBOX SERIES ON LINUX", xalign=0), "group-label")
+            hero = css_class(Gtk.Label(label="PROTONIDA", xalign=0), "hero")
+            self.summary = css_class(Gtk.Label(label="", xalign=0, wrap=True), "lead")
+            blurb = css_class(Gtk.Label(label="Vice City, the keys and the neon, on this laptop.\nSettings apply on the next start; shaders are made once and kept.", xalign=0, wrap=True, max_width_chars=46), "secondary")
+            self.status = css_class(Gtk.Label(label="Ready.", xalign=0, wrap=True), "caption")
+            self.progress = Gtk.ProgressBar(visible=False, hexpand=False)
+            self.progress.set_size_request(320, -1)
+            self.progress.set_halign(Gtk.Align.START)
+            self.play_btn = css_class(Gtk.Button(label="PLAY"), "primary", "lg")
             self.play_btn.connect("clicked", self.on_launch)
+            custom_btn = css_class(Gtk.Button(label="CUSTOMIZE"), "lg")
+            custom_btn.connect("clicked", lambda _b: self.nav["graphics"].set_active(True))
             self.stop_btn = css_class(Gtk.Button(label="STOP"), "danger", "lg")
             self.stop_btn.connect("clicked", self.on_stop)
-            playrow = Gtk.Box(spacing=STYLE["s8"])
-            playrow.append(self.play_btn)
-            playrow.append(self.stop_btn)
+            buttons = Gtk.Box(spacing=STYLE["s8"], margin_top=STYLE["s12"])
+            for b in (self.play_btn, custom_btn, self.stop_btn):
+                buttons.append(b)
             self.preload_first = Gtk.CheckButton(label="Make every shader before the game starts (about 20 minutes)")
-            hint = css_class(Gtk.Label(label="Do it on a first start and after an update; the game stutters while it builds shaders otherwise.",
-                                       xalign=0, wrap=True), "caption")
-            self.preload_btn = css_class(Gtk.Button(label="Preload only"), "sm")
+            self.preload_btn = css_class(Gtk.Button(label="PRELOAD ONLY"), "sm")
             self.preload_btn.connect("clicked", self.on_preload)
-            row = Gtk.Box(spacing=STYLE["s8"])
-            row.append(self.preload_btn)
+            foot = Gtk.Box(spacing=STYLE["s16"], valign=Gtk.Align.END, vexpand=True)
+            foot.append(self.preload_first)
+            foot.append(self.preload_btn)
             self.run_btns = [self.play_btn, self.preload_btn]
-            play = page(group_label("Next start"), card(self.summary, playrow, self.progress, self.status),
-                        group_label("Shaders"), card(self.preload_first, hint, row, spacing=STYLE["s8"]))
+            heroes = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=STYLE["s8"], valign=Gtk.Align.CENTER, vexpand=True)
+            for w in (tag, hero, self.summary, blurb, buttons, self.progress, self.status):
+                heroes.append(w)
+            play = page(heroes, foot)
             self.stack.add_titled(play, "play", "Play")
 
             # Graphics
-            grid = Gtk.Grid(column_spacing=STYLE["s16"], row_spacing=STYLE["s8"])
+            grid = Gtk.Grid(column_spacing=STYLE["s24"], row_spacing=STYLE["s8"])
             self.drops = {}
             for i, (label, key, choices) in enumerate(ROWS):
                 drop = Gtk.DropDown.new_from_strings([c[1] for c in choices])
@@ -509,9 +685,9 @@ def run_gui() -> None:
                 note += "\nDLSS: use it with Series S (render size picks the mode). Series X with DLSS is slow (3-9 fps) and lost the device once in 7 runs here (textures corrupted before 2026-12-03)."
             note_label = css_class(Gtk.Label(label=note, xalign=0, wrap=True), "caption")
             self.extra = Gtk.TextView(monospace=True)
-            self.extra.set_size_request(-1, 64)
+            self.extra.set_size_request(-1, 72)
             gbuttons = Gtk.Box(spacing=STYLE["s8"])
-            for label, handler, extra in (("Best for this laptop", self.on_best, "primary"), ("Save", self.on_save, None)):
+            for label, handler, extra in (("BEST FOR THIS LAPTOP", self.on_best, "primary"), ("SAVE", self.on_save, None)):
                 b = css_class(Gtk.Button(label=label), "sm")
                 if extra:
                     b.add_css_class(extra)
@@ -519,35 +695,45 @@ def run_gui() -> None:
                 gbuttons.append(b)
             gfoot = css_class(Gtk.Label(label="The game's F1 menu changes these too.", xalign=0), "caption")
             self.stack.add_titled(page(gbuttons, group_label("Graphics"), card(grid, note_label, gfoot),
-                                       group_label("Extra --set switches (VAR=value per line)"), card(self.extra)), "graphics", "Graphics")
+                                       group_label("Extra --set switches (VAR=value per line)"), self.extra), "graphics", "Graphics")
 
             # Paths
-            pgrid = Gtk.Grid(column_spacing=STYLE["s16"], row_spacing=STYLE["s8"])
+            pgrid = Gtk.Grid(column_spacing=STYLE["s24"], row_spacing=STYLE["s8"])
             self.entries = {}
             for i, (key, label, _) in enumerate(PATHS):
                 entry = Gtk.Entry(hexpand=True)
                 pgrid.attach(css_class(Gtk.Label(label=label, xalign=0), "secondary"), 0, i, 1, 1)
                 pgrid.attach(entry, 1, i, 1, 1)
                 self.entries[key] = entry
-            save_paths = css_class(Gtk.Button(label="Save", halign=Gtk.Align.START), "sm")
+            save_paths = css_class(Gtk.Button(label="SAVE", halign=Gtk.Align.START), "sm")
             save_paths.connect("clicked", self.on_save)
             self.stack.add_titled(page(group_label("Where things are"), card(pgrid), save_paths), "paths", "Paths")
 
             # Log
             self.log = Gtk.TextView(editable=False, monospace=True, vexpand=True)
             self.log.set_size_request(-1, 360)
-            self.stack.add_titled(page(group_label("Output of the running game"), card(self.log)), "log", "Log")
+            self.stack.add_titled(page(group_label("Output of the running game"), self.log), "log", "Log")
 
             self.lines = []
             self.apply(self.cfg)
+            self.nav["play"].set_active(True)
+            self.refresh_cache()
+            self.play_btn.grab_focus()
+
+        def on_nav(self, name, btn):
+            if btn.get_active():
+                self.stack.set_visible_child_name(name)
+
+        def refresh_cache(self):
+            empty = cache_is_empty(self.cfg)
+            self.cache_label.set_label("Shader cache: empty" if empty else f"Shader cache: {dir_size_gb(self.cfg['cache_dir']):.1f} GB")
 
         # --- state shown to the player -------------------------------------------------
         def set_state(self, name: str, text: str):
-            for c in ("running", "preloading", "bad"):
-                self.state.remove_css_class(c)
-            if name != "ready":
-                self.state.add_css_class(name)
-            self.state.set_label(text)
+            for c in ("ready", "running", "preloading", "bad"):
+                self.state_dot.remove_css_class(c)
+            self.state_dot.add_css_class(name)
+            self.state_label.set_label(text)
 
         def start_pulse(self):
             self.progress.set_visible(True)
@@ -561,6 +747,14 @@ def run_gui() -> None:
                 GLib.source_remove(self.pulse_id)
                 self.pulse_id = 0
             self.progress.set_visible(False)
+
+        def update_background(self):
+            path = str(self.cfg.get("background", "")).strip()
+            if path and Path(path).is_file():
+                self.picture.set_filename(path)
+                self.picture.set_visible(True)
+            else:
+                self.picture.set_visible(False)
 
         def refresh_summary(self):
             self.summary.set_label(preset_summary(self.collect()))
@@ -578,6 +772,7 @@ def run_gui() -> None:
             self.preload_first.set_active(bool(cfg.get("preload_first", False)))
             self.applying = False
             self.refresh_summary()
+            self.update_background()
 
         def collect(self):
             for _, key, choices in ROWS:
@@ -614,6 +809,7 @@ def run_gui() -> None:
         def on_save(self, _b):
             save_config(self.collect())
             path = write_settings(self.cfg)
+            self.update_background()
             self.status.set_label(f"Saved. Settings file: {path}")
 
         # --- running ---------------------------------------------------------------------
@@ -660,6 +856,7 @@ def run_gui() -> None:
             for b in self.run_btns:
                 b.set_sensitive(True)
             self.status.set_label(f"Ended (exit {code}).")
+            self.refresh_cache()
             self.set_state("ready" if code == 0 else "bad", "Ready" if code == 0 else f"Ended (exit {code})")
             return False
 
@@ -678,13 +875,11 @@ def run_gui() -> None:
 def check_style() -> int:
     """`--check-style`: fails if the stylesheet has a number or colour that STYLE does not hold, so the look cannot drift."""
     css = build_css()
-    known_px = {str(v) for k, v in STYLE.items() if isinstance(v, int)}
-    known_px |= {str(STYLE["h_lg"] + STYLE["s8"])}  # header bar height
-    bad = [m for m in re.findall(r"(?<![\w.#])(\d+(?:\.\d+)?)px", css) if m not in known_px]
+    known = {str(v) for v in STYLE.values() if isinstance(v, (int, float))}
+    known.add(str(STYLE["h_lg"] + STYLE["s8"]))
+    bad = [m for m in re.findall(r"(?<![\w.#])(\d+(?:\.\d+)?)px", css) if m not in known]
     colours = {v.lower() for v in STYLE.values() if isinstance(v, str)}
     bad += [m for m in re.findall(r"#[0-9a-fA-F]{3,8}\b|rgba?\([^)]*\)", css) if m.lower() not in colours]
-    # Hand-written letter-spacing is the only allowed literal (1.2px, 2px outline, 1px border are widths, not sizes).
-    bad = [b for b in bad if b not in ("1", "2", "1.2")]
     for b in bad:
         print(f"style value not in STYLE: {b}")
     print("style ok" if not bad else f"{len(bad)} stray value(s)")

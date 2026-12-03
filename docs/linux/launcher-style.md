@@ -1,58 +1,62 @@
 # Launcher style
 
-One rule: **the same kind of thing always looks the same.** Every button has the same corner radius, every card has the same corner radius, every field has the same height as the buttons beside it. Nothing in the window is sized, rounded or coloured by a number typed next to the widget.
+One rule: **the same kind of thing always looks the same.** Every button, chip, tab and one-line field is a full pill; every panel has the same corner radius; nothing in the window is sized, rounded or coloured by a number typed next to the widget.
 
-The numbers live in one table, `STYLE` in `scripts/protonida-launcher.py`. `build_css()` makes the whole stylesheet from it. `python3 scripts/protonida-launcher.py --check-style` fails if the stylesheet holds any pixel size or colour that `STYLE` does not, so run it before every launcher change.
+The numbers live in one table, `STYLE` in `scripts/protonida-launcher.py`, and `build_css()` makes the whole stylesheet from it. `python3 scripts/protonida-launcher.py --check-style` fails if the stylesheet holds any pixel size, spacing, colour or line width that `STYLE` does not, so run it before every launcher change.
 
-The look follows the structure of VILauncher's design notes (a radius scale, three control heights, a 4 px grid, one accent), with our own colour.
+The direction is a game-launcher layout (full-bleed scene, floating icon rail, floating pill chips, one huge name, pill buttons) in a Vice City / Leonida night: deep violet, hot pink, sunset orange, cyan.
 
 ## Shape
 
 | Token | px | Used for |
 | --- | --- | --- |
-| `r_control` | 8 | every button (Play, Stop, Save, Preload only, tabs' hover), drop-down, entry, text field, chip |
-| `r_card` | 12 | cards and pop-over menus |
-| `r_mark` | 4 | check marks, menu rows |
-| `r_pill` | round | progress bars and scroll handles only |
+| `r_pill` | fully round | every button (Play, Customize, Stop, Preload only, Save), chip, rail icon, window button, drop-down, one-line entry, progress bar, tooltip, scroll handle |
+| `r_panel` | 24 | cards, the side rail, pop-overs, the log and switch text areas (a pill cannot hold several lines), the window itself |
+| `r_mark` | 6 | check marks, menu rows |
 
-A button is never square and never rounded by anything but `r_control`. If a new control needs a new radius, add a token and a row here first.
+A button is never square and never rounded by anything but `r_pill`. If a control needs another radius, add a token and a row here first.
 
 ## Size and spacing
 
-- Control heights: `h_sm` 32 (secondary actions, header buttons), `h_md` 36 (the default: buttons, drop-downs, entries), `h_lg` 48 (Play and Stop, and the tab strip).
-- Spacing is a 4 px grid: 4, 8, 12, 16, 24. Pages pad 24, cards 16, rows 8 apart inside a card, cards 16 apart.
-- Primary actions sit side by side at the same height (Play and Stop are both `h_lg`).
+- Control heights: `h_sm` 32 (secondary actions, window buttons), `h_md` 40 (the default: buttons, drop-downs, entries), `h_lg` 48 (Play, Customize, Stop and the rail's icons). Buttons that sit side by side share a height.
+- Spacing is a 4 px grid: 4, 8, 12, 16, 24, 40. Pages pad 24 × 40, cards 16 × 24, rows 8 apart inside a card, cards 16 apart.
+- Line widths: `w_line` 1 (borders), `w_focus` 2 (focus ring).
 
 ## Type
 
+Montserrat if installed (the heavy name and the wide buttons are made for it), then Cantarell, then the system sans.
+
 | Token | px | Used for |
 | --- | --- | --- |
+| `hero` | 76, black, tracked | the one big name (PROTONIDA) on the Play page |
+| `section` | 20 | headings |
+| `lead` | 16 | the one-line summary of the next start |
+| `body` | 14 | buttons (large), everything else |
+| `secondary` | 13 | row labels, buttons |
+| `caption` | 12 | chips, hints, small buttons |
 | `group` | 11, uppercase, tracked | the label above a card |
-| `caption` | 12 | hints, chips |
-| `secondary` | 13 | row labels |
-| `body` | 14 | everything else |
-| `lead` | 16 | the Play/Stop label (uppercase, tracked) |
-| `section` | 20 | the name in the header, the one-line summary of the next start |
-| `title` | 28 | reserved |
 
-Sentence case everywhere, except the group labels and the Play/Stop buttons.
+Buttons are uppercase and tracked; everything else is sentence case.
 
 ## Colour
 
-Dark graphite and one accent (teal), so the colour means something:
+- Night: `ground` `#0d0716`; panels are translucent violet (`glass` over the scene, `panel` for cards and text areas that must be readable).
+- **Hot pink (`accent`)**: Play, "Best for this laptop", the current page in the rail, the check mark and the progress bar. Nothing else.
+- **Cyan** is a ready or running dot, **sunset orange** a preloading dot, **red (`bad`)** Stop and errors.
+- Text is white with 74 % and 52 % steps.
 
-- `ground` `#0f1115`, text `fg` and its 70 % / 50 % steps, fills at 4 / 7 / 11 % white, lines at 8 / 13 % white.
-- `accent` (teal) is for the Play button, "Best for this laptop", the check mark, the current tab's underline, the progress bar and the Running / Preloading chip. Not for headings, body text or backgrounds.
-- `bad` (red) is for Stop and for an error chip, nothing else.
+## The scene
+
+`draw_scene` draws the backdrop from nothing but shapes (sky gradient, stars, striped sun, two skylines, sea with the sun's reflection, palm silhouettes), always the same. Its colours are the `SCENE` table. **Nothing from the game is used, stored or shipped** (the asset policy). To use your own picture instead, put its path under Paths → Background image; it is read from your disk and never copied into the repository.
 
 ## States
 
-The chip in the header says what the launcher is doing: **Ready**, **Starting**, **Running**, **Preloading** or an error (**Not started**, **Ended (exit n)**). The line under the Play button says why. While shaders are made the progress bar moves; it is indeterminate until the runtime reports a count.
+The chip at the top left says what the launcher is doing: **Ready**, **Starting**, **Running**, **Preloading** or an error (**Not started**, **Ended (exit n)**); its dot takes the colour above. The chip beside it shows the shader cache size (or "empty"). The line under the buttons says why. While shaders are made the progress bar moves (indeterminate until the runtime reports a count).
 
 ## Pages
 
-Play (next start, Play/Stop, shaders), Graphics (the F1 menu's settings, Best, Save, extra switches), Paths (where things are), Log (output of the running game).
+The rail's icons, top to bottom: Play (the hero), Graphics (the F1 menu's settings, Best, Save, extra switches), Paths, Log; the arrow at the bottom makes every shader now.
 
 ## Not done yet
 
-Light theme, a determinate preload progress bar, the shader cache's size and age, a first-run check that names what is missing, an icon of its own. These are Track UI steps in `PLAN.md`.
+A determinate preload progress bar, the Background image field under Paths, a first-run check that names what is missing, an icon of its own, a light theme (not planned: the look is night only). Track UI in `PLAN.md`.
