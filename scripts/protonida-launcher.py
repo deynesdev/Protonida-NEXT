@@ -331,7 +331,7 @@ def run_gui() -> None:
                 self.drops["VICTORY_MENU_DLSS"].set_sensitive(False)
                 note += "\nDLSS: needs the Streamline SDK beside victory.exe and Proton 11.0's nvapi (Steam) here (stays off)."
             else:
-                note += "\nDLSS: use it with Series S (render size picks the mode). Series X with DLSS runs at 6-8 fps here (textures corrupted before 2026-12-03)."
+                note += "\nDLSS: use it with Series S (render size picks the mode). Series X with DLSS is slow (3-9 fps) and lost the device once in 7 runs here (textures corrupted before 2026-12-03)."
             grid.attach(Gtk.Label(label=note, xalign=0, wrap=True), 0, len(ROWS), 2, 1)
 
             box.append(Gtk.Label(label="Extra --set switches (VAR=value per line)", xalign=0))
