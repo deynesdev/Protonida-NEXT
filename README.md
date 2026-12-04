@@ -225,10 +225,11 @@ Not repeated here because this tree already has them: retired objects dropped as
 ### Latest nightly
 
 <!-- nightly:start -->
-**Latest nightly: [2026-12-04, `f8c7533`](https://github.com/deynesdev/Protonida-NEXT/releases/tag/nightly)**, built automatically from `main` after CI passed. Not tested on hardware; the tested release is the latest `vX.Y.Z`. New since the previous nightly or release:
+**Latest nightly: [2026-12-04, `a690864`](https://github.com/deynesdev/Protonida-NEXT/releases/tag/nightly)**, built automatically from `main` after CI passed. Not tested on hardware; the tested release is the latest `vX.Y.Z`. New since the previous nightly or release:
 
-- Launcher: make its settings and DLSS reach the game (#18, `d725409`)
-- Auto video memory limit keeps room on the card under Wine (#16, `f8c7533`)
+- Launcher: skip only the intro movies, not movies during play (#19, `65e9490`)
+- Copy-back classes on by default (#20, `951e430`)
+- Version 0.5.0 (#21, `a690864`)
 <!-- nightly:end -->
 
 ## Contributing
