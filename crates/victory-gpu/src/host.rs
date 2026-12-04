@@ -14068,6 +14068,16 @@ fn steps_split_line(frames: f64) {
         ms[0], ms[6], ms[1], ms[7], ms[2], ms[8], ms[3], ms[9], ms[4], ms[10], ms[5], ms[11], stale[0], stale[1],
         if crate::shadow::stale_written() { "on" } else { "off" },
     );
+    let send: [f64; 5] = std::array::from_fn(|i| arena_uploads::SEND_PARTS[i].swap(0, Ordering::Relaxed) as f64 / 1e6 / frames);
+    let wide: [f64; 4] = std::array::from_fn(|i| crate::shadow::WIDE[i].swap(0, Ordering::Relaxed) as f64 / frames);
+    tracing::info!(
+        "critical path per frame (wall ms on the submitting thread unless said): mirrors' send {:.2} = {:.2} sweeping the title's \
+         stores (the pool's write-watch look), {:.2} taking dirty ranges and mapping tiles, {:.2} reading ranges into upload memory, \
+         {:.2} recording the copies, {:.2} noting them; work spread over threads in {:.0} calls: {:.2} on the calling thread, \
+         {:.2} waiting for the kept threads at the end; CPU on the kept threads {:.2} (summed, not on the path)",
+        send.iter().sum::<f64>(), send[0], send[1], send[2], send[3], send[4],
+        wide[3], wide[0] / 1e6, wide[2] / 1e6, wide[1] / 1e6,
+    );
 }
 
 /// The split of the submitting thread's work, per frame, for the frame-rate

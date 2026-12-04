@@ -2728,7 +2728,9 @@ fn run_scoped_helper(workers: &Workers, work: ScopedWork, len: usize, grain: usi
         let lo = chunk_idx * grain;
         let hi = (lo + grain).min(len);
         // SAFETY: counted in `scoped_running`, so `wide_each_scoped` has not returned.
+        let timed = std::time::Instant::now();
         let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe { (*work.0)(lo, hi) }));
+        WIDE[1].fetch_add(timed.elapsed().as_nanos() as u64, Ordering::Relaxed);
         if ran.is_err() {
             panicked = true;
             break;
@@ -3039,9 +3041,12 @@ pub(crate) fn wide_each_scoped(len: usize, grain: usize, f: &(dyn Fn(usize, usiz
             }
             let chunk_idx = chunks - prev as usize;
             let lo = chunk_idx * grain;
+            let timed = std::time::Instant::now();
             f(lo, (lo + grain).min(len));
+            WIDE[0].fetch_add(timed.elapsed().as_nanos() as u64, Ordering::Relaxed);
         }
     }));
+    let waited = std::time::Instant::now();
     workers.scoped_rem.store(0, Ordering::Release);
     workers.busy_at.store(now_us(), Ordering::Relaxed);
     spin(|| workers.scoped_running.load(Ordering::Acquire) == 0);
@@ -3056,11 +3061,19 @@ pub(crate) fn wide_each_scoped(len: usize, grain: usize, f: &(dyn Fn(usize, usiz
         }
         q.scoped.take().is_some_and(|s| s.panicked)
     };
+    WIDE[2].fetch_add(waited.elapsed().as_nanos() as u64, Ordering::Relaxed);
+    WIDE[3].fetch_add(1, Ordering::Relaxed);
     if let Err(panic) = ran {
         std::panic::resume_unwind(panic);
     }
     assert!(!panicked, "a scoped wide job panicked");
 }
+
+/// [`wide_each_scoped`] spread over threads, since the last frame-rate line:
+/// nanoseconds of the work on the calling thread, of the work on the kept
+/// threads (CPU time, summed), of the calling thread waiting for them at the
+/// end (wall time), and the calls.
+pub(crate) static WIDE: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
 
 /// Calls `work` with every number under `n`, on the kept threads and on
 /// this one, the next number to whichever is free: for thousands of small

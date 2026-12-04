@@ -77,11 +77,15 @@ pub(super) fn send(host: &Host, first: &HostList) -> Option<ID3D12CommandList> {
     }
     // The due blocks of the title's stores through its other views first:
     // they are among what is sent now.
+    let lap = std::time::Instant::now();
     crate::arena::mirror::sweep();
+    SEND_PARTS[0].fetch_add(lap.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
+    let lap = std::time::Instant::now();
     // Taken before the mappings are put on the queue: every range taken lies
     // in tiles given out before it was marked, so mapped here at the latest.
     let taken = crate::arena::mirror::take_dirty();
     crate::arena::mirror::map_pending(&host.device, host.queue());
+    SEND_PARTS[1].fetch_add(lap.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
     if taken.is_empty() {
         return None;
     }
@@ -110,10 +114,15 @@ pub(super) fn send(host: &Host, first: &HostList) -> Option<ID3D12CommandList> {
         }
     }
     crate::arena::mirror::sent(copies.len() as u64, bytes, started.elapsed().as_micros() as u64);
+    SEND_PARTS[2].fetch_add(started.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
     if copies.is_empty() {
         return None;
     }
-    let Some(list) = record(host, &copies) else {
+    let lap = std::time::Instant::now();
+    let recorded = record(host, &copies);
+    SEND_PARTS[3].fetch_add(lap.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
+    let lap = std::time::Instant::now();
+    let Some(list) = recorded else {
         // Not sent after all: at the next submission.
         let ranges: Vec<(usize, usize)> = copies.iter().map(|c| (c.5, c.4 as usize)).collect();
         crate::arena::mirror::again(&ranges);
@@ -124,8 +133,16 @@ pub(super) fn send(host: &Host, first: &HostList) -> Option<ID3D12CommandList> {
     for c in &copies {
         crate::arena::mirror::card_written(c.5 as u64, c.4);
     }
+    SEND_PARTS[4].fetch_add(lap.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
     Some(list)
 }
+
+/// [`send`]'s parts on the submitting thread, nanoseconds since the last
+/// frame-rate line: the sweep of the title's stores through its other views
+/// (the pool's look at the write watch), taking the dirty ranges and mapping
+/// new tiles, reading the ranges into upload memory, recording the copies,
+/// and noting them as written on the card.
+pub(super) static SEND_PARTS: [std::sync::atomic::AtomicU64; 5] = [const { std::sync::atomic::AtomicU64::new(0) }; 5];
 
 /// Records `copies` into a list of ours: each of the mirror's window buffers
 /// is promoted to the copy destination by its first copy (a buffer in the
