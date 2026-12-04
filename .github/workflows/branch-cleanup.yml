@@ -6,8 +6,11 @@
 # It is never removed when it is the default branch, protected, or the head of an open pull request.
 #
 # Nothing is lost: unless the branch's last commit is already part of the default branch, it is
-# first kept as a tag named archive/<branch>. To bring one back:
-#   git push origin refs/tags/archive/<branch>:refs/heads/<branch>
+# first kept under a hidden ref, refs/archive/<branch>. Hidden refs don't show on the branches
+# or tags pages, but git can still fetch them. To list them and bring one back:
+#   git ls-remote origin 'refs/archive/*'
+#   git fetch origin refs/archive/<branch> && git push origin FETCH_HEAD:refs/heads/<branch>
+# Older archive/<branch> tags are moved to refs/archive/ by the weekly or manual sweep.
 #
 # It uses pull_request, not pull_request_target: GitHub blocks pull_request_target on public
 # repositories by default, and a workflow that lists it fails to start at all. Pull requests from
@@ -60,13 +63,20 @@ jobs:
             [ "$s" = behind ] || [ "$s" = identical ]
           }
 
+          failed=0
+
+          # Point refs/archive/<branch> at sha, creating or moving it. Non-zero if that failed.
+          archive_ref() {
+            gh api -X POST "repos/$REPO/git/refs" -f "ref=refs/archive/$1" -f "sha=$2" >/dev/null 2>&1 \
+              || gh api -X PATCH "repos/$REPO/git/refs/archive/$1" -f "sha=$2" -F force=true >/dev/null
+          }
+
           remove() { # branch sha archive(yes/no) reason
             local b=$1 sha=$2 archive=$3 why=$4 enc
             if [ "$archive" = yes ]; then echo "archive + delete $b ($why)"; else echo "delete $b ($why)"; fi
             [ "$DRY_RUN" = true ] && return 0
             if [ "$archive" = yes ]; then
-              gh api -X POST "repos/$REPO/git/refs" -f "ref=refs/tags/archive/$b" -f "sha=$sha" >/dev/null 2>&1 \
-                || gh api -X PATCH "repos/$REPO/git/refs/tags/archive/$b" -f "sha=$sha" -F force=true >/dev/null
+              archive_ref "$b" "$sha" || { echo "::error::could not archive $b, so it was not deleted"; failed=1; return 0; }
             fi
             enc=$(jq -rn --arg b "$b" '$b|@uri')
             gh api -X DELETE "repos/$REPO/git/refs/heads/$enc" >/dev/null 2>&1 || echo "  (already gone)"
@@ -104,8 +114,21 @@ jobs:
             read -r protected sha <<<"$info"
             [ "$protected" = true ] && { echo "keep $PR_REF (protected)"; exit 0; }
             handle "$PR_REF" "$sha"
-            exit 0
+            exit "$failed"
           fi
+
+          # Move old archive/<branch> tags to hidden refs/archive/<branch>, off the tags page.
+          while read -r -u 4 tref tsha; do
+            [ -n "${tref:-}" ] || continue
+            b=${tref#refs/tags/archive/}
+            echo "move tag archive/$b to refs/archive/$b"
+            [ "$DRY_RUN" = true ] && continue
+            if archive_ref "$b" "$tsha"; then
+              gh api -X DELETE "repos/$REPO/git/refs/tags/archive/$b" >/dev/null
+            else
+              echo "::error::could not create refs/archive/$b, so its tag was kept"; failed=1
+            fi
+          done 4< <(gh api "repos/$REPO/git/matching-refs/tags/archive" --jq '.[]|select(.object.type=="commit" and (.ref|startswith("refs/tags/archive/")))|"\(.ref) \(.object.sha)"')
 
           # Collect every branch first, so deleting during the loop can't shift the pages.
           rows=""; page=1
@@ -119,3 +142,4 @@ jobs:
             [ "$protected" = true ] && continue
             handle "$name" "$sha"
           done 3<<<"$rows"
+          exit "$failed"
