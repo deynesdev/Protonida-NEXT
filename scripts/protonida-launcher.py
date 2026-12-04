@@ -44,6 +44,8 @@ STYLE = {
     "track_hero": 2, "track_wide": 1.6,
     # Text on the banner, and the shade under it so it stays readable over any picture.
     "on_banner": "#ffffff", "shade_top": "rgba(0,0,0,0)", "shade_bottom": "rgba(0,0,0,0.62)",
+    # Play and Stop take the banner's colours: the sunset (orange to coral) and the night sky (violet).
+    "play_from": "#ff7f2a", "play_to": "#e8407a", "stop_from": "#3b0e5e", "stop_to": "#6b1f8a", "on_action": "#ffffff",
 }
 
 # The scene behind the window is drawn by draw_scene (nothing from the game is used or stored). Its colours:
@@ -497,6 +499,11 @@ def build_css() -> str:
 .dot.ready, .dot.running {{ background: @success_color; }}
 .dot.preloading {{ background: @warning_color; }}
 .dot.bad {{ background: @error_color; }}
+button.play, button.stop {{ background-color: transparent; color: {t['on_action']}; }}
+button.play {{ background-image: linear-gradient(135deg, {t['play_from']}, {t['play_to']}); }}
+button.stop {{ background-image: linear-gradient(135deg, {t['stop_from']}, {t['stop_to']}); }}
+button.play:hover, button.stop:hover {{ filter: brightness(1.1); }}
+button.play:active, button.stop:active {{ filter: brightness(0.9); }}
 .log-view {{ padding: {t['s12']}px; background: transparent; }}
 """
 
@@ -827,10 +834,10 @@ def run_gui() -> None:
             text.append(self.summary)
             banner.add_overlay(text)
 
-            self.play_btn = pill("Play", "suggested-action", handler=self.on_launch)
+            self.play_btn = pill("Play", "play", handler=self.on_launch)
             self.play_btn.set_size_request(160, -1)
             custom_btn = pill("Customize", handler=lambda _b: self.stack.set_visible_child_name("graphics"))
-            self.stop_btn = pill("Stop", "destructive-action", handler=self.on_stop)
+            self.stop_btn = pill("Stop", "stop", handler=self.on_stop)
             buttons = Gtk.Box(spacing=STYLE["s12"], halign=Gtk.Align.CENTER)
             for b in (self.play_btn, custom_btn, self.stop_btn):
                 buttons.append(b)

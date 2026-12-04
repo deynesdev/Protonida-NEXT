@@ -9,7 +9,7 @@ The few looks Adwaita does not give live in one table, `STYLE` in `scripts/proto
 ## What comes from Adwaita
 
 - **Window**: `Adw.ApplicationWindow` (rounded corners, client-side decorations), `Adw.ToolbarView` with an `Adw.HeaderBar` whose title is an `Adw.ViewSwitcher` over the pages.
-- **Buttons**: the main actions are pills: Play (`suggested-action`), Customize, Stop (`destructive-action`), Preload All Shaders, Clear Shader Cache. Row actions (Apply, Preload, Save) are standard buttons.
+- **Buttons**: the main actions are pills: Play (sunset gradient), Customize, Stop (night violet), Preload All Shaders, Clear Shader Cache. Row actions (Apply, Preload, Save) are standard buttons.
 - **Settings**: `Adw.PreferencesPage` and groups; each graphics setting is an `Adw.ComboRow`, each path an `Adw.EntryRow`, each start option an `Adw.SwitchRow`.
 - **Messages**: Save and Optimised Settings also show a toast; clearing the shader cache asks with an `Adw.AlertDialog` (`Adw.MessageDialog` before libadwaita 1.5).
 
@@ -23,6 +23,7 @@ The few looks Adwaita does not give live in one table, `STYLE` in `scripts/proto
 | `tag`, `track_wide` | 12, 1.6 | the line above the name |
 | `on_banner`, `shade_top`, `shade_bottom` | white, a shade to 62 % black | banner text, and the shade that keeps it readable over any picture |
 | `dot`, `r_round` | 8, round | the state dot in the header bar |
+| `play_from`, `play_to`, `stop_from`, `stop_to`, `on_action` | sunset orange to pink, night violet, white | Play (the sunset) and Stop (the night sky), taken from the banner; other buttons are stock Adwaita |
 | `s6` … `s36` | Adwaita's 6 px grid | margins and spacing |
 
 State colours are Adwaita's named colours: the dot is `@success_color` when ready or running, `@warning_color` while preloading, `@error_color` after an error.
