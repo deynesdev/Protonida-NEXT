@@ -47,7 +47,7 @@
 | Frame generation | **Unavailable** under Wine |
 | Ray tracing | **Unavailable** in practice (0.2-2 fps, broken picture) |
 | Series X profile | **Experimental** (3-9.5 fps with DLSS, one device loss in 7 runs) |
-| Controllers | DualShock 4 / DualSense: **Verified**, button mapping is correct, rumble works as intended |
+| Controllers | DualShock 4: **Verified** (button mapping is correct, rumble works as intended). DualSense: **Implemented**, same HID reader, not separately verified |
 | Installation | Manual source build (the *launcher* is one-click; the install is not) |
 | Maturity | Experimental |
 
@@ -74,7 +74,7 @@ The title's own x86-64 code runs natively under Wine: there is **no CPU emulatio
 | ⚡ **A patched `wineserver`** *(Verified)* | The title maps ~29,000 memory views; stock Wine scans them linearly on every call. Indexing them by address cut CPU prep from ~950 ms to ~74 ms per frame in an A/B of the same older build ([details](#the-patched-wineserver)). Without it the game is unusable. |
 | 🖱️ **One-click launcher** | A GTK4 launcher for the game's own F1 graphics menu, with a **"Best for this laptop"** button that applies the measured best settings. It launches the game in one click; it does **not** install anything ([installation](docs/installation.md)). |
 | 📏 **Everything measured, negatives included** | A 14-configuration settings sweep with screenshots, and write-ups of experiments that did **not** pay off. See [docs/linux](docs/linux/). |
-| 🎛️ **Controllers** *(Implemented, not verified)* | DualShock 4 and DualSense are read straight from HID, over USB or Bluetooth, with rumble ([controller notes](#controllers)). |
+| 🎛️ **Controllers** | DualShock 4 is read straight from HID, over USB or Bluetooth, with rumble, and is **verified** in play. DualSense uses the same reader ([controller notes](#controllers)). |
 
 ## How it works
 
@@ -124,7 +124,6 @@ The full settings table and screenshots: [docs/linux/settings-sweep.md](docs/lin
 - Not yet 30 fps. Frame pacing is CPU-bound.
 - Textures pop in for the first moments after launch (VRAM pressure, not shaders): [docs/linux/popin-at-launch.md](docs/linux/popin-at-launch.md).
 - Frame generation is **Unavailable** under Wine (the launcher passes `--no-framegen-ready`).
-- The game waits at its title screen for Enter on first start.
 - PlayStation button icons are **not** drawn yet (the game ships Xbox prompts; see the [roadmap](#roadmap)).
 
 ## Installation
@@ -149,11 +148,11 @@ The full settings table and screenshots: [docs/linux/settings-sweep.md](docs/lin
 /usr/bin/python3 scripts/protonida-launcher.py
 ```
 
-Use the **system** Python (it has the GTK 4 bindings). Set *Game exe* in **Paths**, press **Best for this laptop**, then **Save** and **Launch**. On first start it builds shaders for a while, and the game waits at its title screen: press Enter. See [step 9 of the guide](docs/installation.md#9-launch) for the app-menu entry and log locations.
+Use the **system** Python (it has the GTK 4 bindings). Set *Game exe* in **Paths**, press **Best for this laptop**, then **Save** and **Launch**. On first start it builds shaders for a while. The intro movies play; tick **Skip the intro movies** in the launcher to skip them. See [step 9 of the guide](docs/installation.md#9-launch) for the app-menu entry and log locations.
 
 ## Controllers
 
-**Implemented, not verified in a play session.** DualShock 4 and DualSense (and the DS4 wireless adapter) are read directly from HID, over USB or Bluetooth, including rumble; other pads work as XInput or generic HID. Pair a DS4 with `bluetoothctl` (hold **PS + Share** until the light bar flashes, then `pair`, `trust`, `connect`). The kernel's `hid_playstation` driver exposes it and the game's HID reader opens `/dev/hidraw*`. If the pad is not seen, check that its `/dev/hidraw*` node is readable by your user. This reader is inherited from upstream and has **not yet been verified here in a play session**. Prompts in the game are Xbox-style for now.
+**DualShock 4: verified in a play session** (buttons map correctly, rumble works). DualSense: implemented, not separately verified. DualShock 4 and DualSense (and the DS4 wireless adapter) are read directly from HID, over USB or Bluetooth, including rumble; other pads work as XInput or generic HID. Pair a DS4 with `bluetoothctl` (hold **PS + Share** until the light bar flashes, then `pair`, `trust`, `connect`). The kernel's `hid_playstation` driver exposes it and the game's HID reader opens `/dev/hidraw*`. If the pad is not seen, check that its `/dev/hidraw*` node is readable by your user. Prompts in the game are Xbox-style for now.
 
 ## Troubleshooting
 
@@ -180,15 +179,25 @@ Streamline cannot see the NVIDIA GPU unless DXVK's nvapi layer and NVIDIA's NGX 
 The title maps its memory in 64 KiB pages, one Wine view each (~29,000). Stock `wineserver` scans every view of the process on each map and unmap (about 1 ms a call) and the game waits on it. The patch indexes views in a red-black tree keyed by address. In an A/B of the **same older build** (stock vs patched server, 2026-11-29, RTX 4050 Laptop, Wine 11.21, 2 patched runs against several stock runs), CPU preparing per frame went from ~950 ms to 74 ms and wineserver CPU from 0.85 to 0.05 core. That is the effect of the patch alone. It is **not** a step in a series with today's 38-42 ms: that figure is a different, later build and scenario (see [how the frame time adds up](#how-the-frame-time-adds-up)). It is a patch to Wine, under Wine's LGPL-2.1-or-later.
 
 ### Measured and rejected
-Negative results matter as much as wins. Tried, measured and left out: barrier narrowing, guard-hot hysteresis, a placed Vulkan memory map in a patched Wine (no gain beyond noise), and reordering block-fate sweeps. The headline: **in these runs the GPU was not the bottleneck; CPU-side memory work was.**
+Negative results matter as much as wins. Tried, measured and left out: barrier narrowing, guard-hot hysteresis, a placed Vulkan memory map in a patched Wine (no gain beyond noise), reordering block-fate sweeps, and the four jaxe ports (2026-12-04: p50 64-66 ms with them against 66-68 ms without, inside the noise). The headline: **in these runs the GPU was not the bottleneck; CPU-side memory work was.**
 
 ## Roadmap
 
-- [ ] Reach a steady 30 fps (heap-aware dirty-range narrowing to cut host copies and copy-back).
+**Primary goal: a steady 30 fps at Series S quality on the 6 GB RTX 4050 Laptop. Open, and not shown to be reachable on this hardware.** It runs at about 16 fps today. The GPU is nearly idle; the time goes to CPU-side memory work and copy-back. The leads tried so far (narrowing the heap ranges that are copied, copy-back, relay waiting, finer dirty tracking, and the four ports from the jaxe fork: guard-run batching, page-first fault queries, a root-argument cache, cross-copy) gave no measurable gain beyond run-to-run noise. What is left is either copying fewer bytes per frame or GPU-side work, and neither is proven to be enough. This section will say so plainly if 30 fps turns out not to be reachable.
+
+- [ ] Reach a steady 30 fps (see above).
 - [ ] **PlayStation button icons** (✕ ○ □ △) instead of Xbox prompts, by redrawing the title's icon movie.
-- [ ] Verify and document DualShock 4 / DualSense over Bluetooth in a real play session.
-- [ ] A prebuilt Linux release (build script and checksums).
+
+**Done**
+- [x] The title's own x86-64 code runs natively under Wine, with D3D12 on Vulkan through `vkd3d-proton`.
+- [x] A patched `wineserver` that indexes the title's ~29,000 memory views (CPU prep from ~950 ms to ~74 ms per frame).
+- [x] NVIDIA DLSS Super Resolution under Wine (Streamline).
+- [x] A one-click launcher with a **Best for this laptop** button, a Shaders page with a real preload progress bar, and a setting to skip the intro movies.
+- [x] DualShock 4 over USB and Bluetooth, with rumble: verified in play.
+- [x] A measured 14-configuration settings sweep, with the rejected experiments published too.
+- [x] SandBar and Darner/xmem fixes merged (v0.4.0), including the shader cache and save-game robustness fixes.
 - [x] Series X + DLSS texture corruption: not seen after the 2026-12-03 SandBar merge (7 runs, [details](docs/linux/merge-2026-12-03.md)); still slow and not stable on 6 GB.
+- [x] A prebuilt Linux release (v0.4.1 tarball with checksum) and a CI that runs in about 11 minutes (the slow exhaustive test runs nightly).
 
 ## Versioning and releases
 

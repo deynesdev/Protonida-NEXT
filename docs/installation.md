@@ -144,7 +144,7 @@ To add it to your app menu:
 sed "s|@REPO@|$PWD|" packaging/protonida-next.desktop > ~/.local/share/applications/protonida-next.desktop
 ```
 
-On first start it builds shaders for a while, and the game waits at its title screen: press Enter. **Stop** ends the whole game process group. Logs and the game's own settings file are in `~/.local/share/protonida-next/home`.
+On first start it builds shaders for a while. The intro movies play unless **Skip the intro movies** is ticked. **Stop** ends the whole game process group. Logs and the game's own settings file are in `~/.local/share/protonida-next/home`.
 
 ## Troubleshooting
 
