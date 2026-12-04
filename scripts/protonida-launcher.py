@@ -178,10 +178,12 @@ def optimised_settings(hw: dict, dlss: bool) -> tuple[dict, list[str]]:
         why.append("DLSS off, Series S at 1280x720: " + ("no RTX card found." if not hw["rtx"] else "Streamline or nvapi is missing."))
     else:
         why.append("Series S 960x540 with DLSS performance: the measured best on an RTX laptop.")
+    # Video memory stays at Auto on every card: under Wine Auto keeps 2 GB or a sixth of the card free (6 GB cards get 4 GB),
+    # which a fixed limit here would only get wrong for some card size.
     if hw["vram_gb"] is not None and hw["vram_gb"] < 6:
-        # GUESS: the sweep used 4.5-5 GB of the 4050's 6 GB at these settings.
-        cfg.update(VICTORY_VRAM_BUDGET_MB="4096", VICTORY_LEAVE_OUT="731a39171b568298")
-        why.append(f"Video memory limit 4 GB and heat haze left out: only {hw['vram_gb']} GB on the card (a guess, not measured).")
+        # GUESS: the heat haze costs video memory a card under 6 GB is short of.
+        cfg["VICTORY_LEAVE_OUT"] = "731a39171b568298"
+        why.append(f"Heat haze left out: only {hw['vram_gb']} GB on the card (a guess, not measured).")
     if hw["ram_gb"] is not None and hw["ram_gb"] < 24:
         # GUESS: the game ran well under the 20 GB cap on 30 GB; below 24 GB keep 6 GB for the desktop and Wine.
         cfg["memory_max_gb"] = str(max(8, hw["ram_gb"] - 6))
@@ -691,7 +693,7 @@ def self_test() -> int:
     assert got["VICTORY_MENU_DLSS"] == "off" and got["VICTORY_MENU_S_RES"] == "720"
     weak = dict(ref, gpu="AMD", nvidia=False, rtx=False, vram_gb=4, ram_gb=16, threads=6, on_battery=True)
     got, why = optimised_settings(weak, True)
-    assert got["VICTORY_MENU_DLSS"] == "off" and got["VICTORY_VRAM_BUDGET_MB"] == "4096" and got["memory_max_gb"] == "10"
+    assert got["VICTORY_MENU_DLSS"] == "off" and got["VICTORY_VRAM_BUDGET_MB"] == "" and got["memory_max_gb"] == "10"
     assert got["VICTORY_MENU_FPS"] == "30" and len(why) == 5, why
     unknown = {k: None for k in ref} | {"nvidia": False, "rtx": False, "laptop": False, "on_battery": False}
     assert optimised_settings(unknown, True)[0]["VICTORY_MENU_DLSS"] == "off"

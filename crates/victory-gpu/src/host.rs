@@ -1586,19 +1586,59 @@ fn reset_error(part: &str, error: &windows::core::Error) -> String {
 /// The host GPU, created on first use; `None` without one (a run then
 /// behaves as before: nothing executes).
 /// The most of the card's memory taken as this process's budget, in bytes, whatever the system
-/// gives (`VICTORY_VRAM_BUDGET_MB=<n>`, 2048 at least; not given: the system's budget). The
-/// texture queue's line, the card copies of title buffers and what is kept for render targets
-/// are all sized from the budget, so a smaller one leaves the rest of the card to other
+/// gives (`VICTORY_VRAM_BUDGET_MB=<n>`, 2048 at least; `=0`: none, the system's budget as is).
+/// The texture queue's line, the card copies of title buffers and what is kept for render
+/// targets are all sized from the budget, so a smaller one leaves the rest of the card to other
 /// programs, and keeps a card with little memory from being filled to the point where the
 /// system moves its memory into the PC's.
-fn vram_budget_cap() -> Option<u64> {
+///
+/// Not given (Auto): under Wine, [`auto_vram_cap`] of the card's own memory (`dedicated`, the
+/// adapter's `DedicatedVideoMemory`); on Windows, the system's budget as before. NVIDIA's Linux
+/// driver does not move memory out to the PC's the way Windows does (docs/linux-proton.md), and
+/// the budget vkd3d-proton reports leaves no room for what we make with no room test: on the
+/// RTX 4050 Laptop (6 GB) Auto took a 4,874 MB budget, the card peaked at 5,771 of 6,141 MiB in
+/// every run of the 2026-12-02 sweep (docs/linux/settings-sweep.md), and runs ended in the card
+/// running out of memory. On Windows the budget already counts other programs and the system
+/// moves memory out instead of failing.
+fn vram_budget_cap(dedicated: impl FnOnce() -> Option<u64>) -> Option<u64> {
     static CAP: OnceLock<Option<u64>> = OnceLock::new();
     *CAP.get_or_init(|| {
-        let mb = std::env::var("VICTORY_VRAM_BUDGET_MB").ok()?.trim().parse::<u64>().ok()?;
-        let mb = mb.max(2048);
-        tracing::info!(mb, "the card's memory: no more than this is taken as the budget (VICTORY_VRAM_BUDGET_MB)");
-        Some(mb << 20)
+        let asked = std::env::var("VICTORY_VRAM_BUDGET_MB").ok().filter(|v| !v.trim().is_empty());
+        if let Some(asked) = asked {
+            let mb = asked.trim().parse::<u64>().ok()?;
+            if mb == 0 {
+                tracing::info!("the card's memory: the system's budget as is (VICTORY_VRAM_BUDGET_MB=0)");
+                return None;
+            }
+            let mb = mb.max(2048);
+            tracing::info!(mb, "the card's memory: no more than this is taken as the budget (VICTORY_VRAM_BUDGET_MB)");
+            return Some(mb << 20);
+        }
+        if !crate::window::on_wine() {
+            return None;
+        }
+        let Some(dedicated) = dedicated().filter(|&d| d > 0) else {
+            tracing::warn!("the card's memory: its size is unknown, so Auto takes the system's budget as is");
+            return None;
+        };
+        let cap = auto_vram_cap(dedicated);
+        tracing::info!(
+            card_mb = dedicated >> 20,
+            mb = cap >> 20,
+            "the card's memory: no more than this is taken as the budget (Auto under Wine; VICTORY_VRAM_BUDGET_MB=0 for none)"
+        );
+        Some(cap)
     })
+}
+
+/// Auto's budget limit under Wine for a card with `dedicated` bytes of its own memory: all of
+/// it but a sixth, and at least 2 GiB, left for the desktop, the swap chain, DLSS and what we
+/// make with no room test; 2 GiB at least. 6 GB gives 4 GB (the limit the 4050 is being measured
+/// with), 8 GB gives 6, 12 gives 10, 24 gives 20 (19,000 MB held on a 24 GB card,
+/// docs/linux-proton.md).
+fn auto_vram_cap(dedicated: u64) -> u64 {
+    const GIB: u64 = 1 << 30;
+    dedicated.saturating_sub((2 * GIB).max(dedicated / 6)).max(2 * GIB)
 }
 
 /// The host if it has been made (never makes it).
@@ -1997,6 +2037,16 @@ pub(crate) fn warp_adapter() -> windows::core::Result<IDXGIAdapter> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn auto_vram_cap_leaves_room_on_small_cards() {
+        const GIB: u64 = 1 << 30;
+        assert_eq!(super::auto_vram_cap(6 * GIB), 4 * GIB);
+        assert_eq!(super::auto_vram_cap(8 * GIB), 6 * GIB);
+        assert_eq!(super::auto_vram_cap(12 * GIB), 10 * GIB);
+        assert_eq!(super::auto_vram_cap(24 * GIB), 20 * GIB);
+        assert_eq!(super::auto_vram_cap(3 * GIB), 2 * GIB);
+    }
+
     #[test]
     fn mapped_barrier_coalesces_concurrent_waiters() {
         use std::sync::{
@@ -18735,7 +18785,13 @@ impl Host {
             self.log_video_memory("right after that change");
         }
         // (`VICTORY_VRAM_BUDGET_MB`: no more than that is taken as the budget)
-        let budget = vram_budget_cap().map_or(own.Budget, |cap| own.Budget.min(cap));
+        // (Auto under Wine: a share of the card's own memory, `vram_budget_cap`)
+        let dedicated = || {
+            // SAFETY: a plain query that fills a structure of ours.
+            let desc = unsafe { adapter.GetDesc1() }.ok()?;
+            Some(desc.DedicatedVideoMemory as u64)
+        };
+        let budget = vram_budget_cap(dedicated).map_or(own.Budget, |cap| own.Budget.min(cap));
         Some([budget, own.CurrentUsage, shared.Budget, shared.CurrentUsage])
     }
 
