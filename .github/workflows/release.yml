@@ -1,0 +1,75 @@
+name: Release
+
+# Publishes a tested nightly as a vX.Y.Z release. A release is the tested binary (README,
+# "Versioning and releases"), so this does not build anything: it takes the tarball the `nightly`
+# prerelease holds right now, checks that it is the one that was tested (its SHA-256 is given by
+# hand), renames it protonida-next-X.Y.Z-linux-x86_64.tar.xz, tags vX.Y.Z at the commit it was built
+# from and publishes it as Latest with the notes from docs/releases/vX.Y.Z.md.
+#
+# Run it from the Actions tab (Release, Run workflow) on main, after the notes file is merged and
+# before the nightly is replaced by a newer build.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version without the v, for example 0.5.0 (must match Cargo.toml at the nightly's commit)"
+        required: true
+        type: string
+      sha256:
+        description: "SHA-256 of the tested nightly tarball"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: nightly-release-main
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ inputs.version }}
+      WANT_SHA: ${{ inputs.sha256 }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Publish
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::version must be X.Y.Z"; exit 1; }
+          [[ $WANT_SHA =~ ^[0-9a-f]{64}$ ]] || { echo "::error::sha256 must be 64 hex digits"; exit 1; }
+          tag="v$VERSION"
+          if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then echo "::error::$tag already exists"; exit 1; fi
+          notes="docs/releases/$tag.md"
+          [ -s "$notes" ] || { echo "::error::$notes is missing on main"; exit 1; }
+
+          commit=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/nightly" --jq .target_commitish)
+          [[ $commit =~ ^[0-9a-f]{40}$ ]] || { echo "::error::nightly has no commit id ($commit)"; exit 1; }
+          git merge-base --is-ancestor "$commit" origin/main || { echo "::error::$commit is not on main"; exit 1; }
+          have=$(git show "$commit:Cargo.toml" | sed -n 's/^version = "\(.*\)"/\1/p' | head -1)
+          [ "$have" = "$VERSION" ] || { echo "::error::Cargo.toml at ${commit:0:7} says $have, not $VERSION"; exit 1; }
+
+          mkdir -p "$RUNNER_TEMP/dl"
+          gh release download nightly --repo "$GITHUB_REPOSITORY" --pattern '*-linux-x86_64.tar.xz' --dir "$RUNNER_TEMP/dl"
+          src=$(ls "$RUNNER_TEMP"/dl/*.tar.xz)
+          [ "$(sha256sum "$src" | cut -d' ' -f1)" = "$WANT_SHA" ] || { echo "::error::the nightly tarball is not the tested one"; exit 1; }
+
+          out="$RUNNER_TEMP/protonida-next-$VERSION-linux-x86_64.tar.xz"
+          cp "$src" "$out"
+          (cd "$RUNNER_TEMP" && sha256sum "$(basename "$out")" >"$(basename "$out").sha256")
+          gh release create "$tag" "$out" "$out.sha256" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$commit" \
+            --title "Protonida-NEXT $tag" \
+            --notes-file "$notes" \
+            --latest
+          echo "Published $tag at ${commit:0:7} from $(basename "$src")" >>"$GITHUB_STEP_SUMMARY"
