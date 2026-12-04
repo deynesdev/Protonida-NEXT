@@ -1,64 +1,42 @@
 # Launcher style
 
-One rule: **the same kind of thing always looks the same.** Every button, chip, tab and one-line field is a full pill; every panel has the same corner radius; nothing in the window is sized, rounded or coloured by a number typed next to the widget.
+The launcher is a GNOME app made with **libadwaita** (1.4 or newer, through PyGObject): a rounded Adwaita window, pages as tabs (or a sidebar), boxed lists, pill buttons and toasts. It opens on a **home screen**: the retrowave scene fills the window and fades up from black, the window's own border and shadow fade in, then the name, Play and Customize rise into place. Customize (or the home button to go back) switches to the pages. It follows the system's light or dark style, accent colour and high contrast, because almost every colour and size comes from Adwaita itself.
 
-The numbers live in one table, `STYLE` in `scripts/protonida-launcher.py`, and `build_css()` makes the whole stylesheet from it. `python3 scripts/protonida-launcher.py --check-style` fails if the stylesheet holds any pixel size, spacing, colour or line width that `STYLE` does not, so run it before every launcher change.
+The few looks Adwaita does not give live in one table, `STYLE` in `scripts/protonida-launcher.py`, and `build_css()` makes the launcher's small stylesheet from it. `python3 scripts/protonida-launcher.py --check-style` fails if that stylesheet holds any pixel size or colour that `STYLE` does not, so run it before every launcher change.
 
-The direction is a game-launcher layout (full-bleed scene, floating icon rail, floating pill chips, one huge name, pill buttons) in a Vice City / Leonida night: deep violet, hot pink, sunset orange, cyan.
+## What comes from Adwaita
 
-## Shape
+- **Window**: `Adw.ApplicationWindow` (rounded corners, client-side decorations). The pages are tabs across the top (`Adw.ViewSwitcher` in the header bar, the default) or, with Start → Misc → Layout → Sidebar, an `Adw.OverlaySplitView` like GNOME Settings (pages listed top to bottom, the launcher's state at the sidebar's foot). The layout is read when the launcher opens.
+- **Buttons**: the main actions are pills: Play (sunset gradient), Customize, Stop (night violet), Preload All Shaders, Clear Shader Cache. Row actions (Apply, Preload, Save) are standard buttons.
+- **Settings**: `Adw.PreferencesPage` and groups; each graphics setting is an `Adw.ComboRow`, each path an `Adw.EntryRow`, each start option an `Adw.SwitchRow`.
+- **Messages**: Save and Optimised Settings also show a toast; clearing the shader cache asks with an `Adw.AlertDialog` (`Adw.MessageDialog` before libadwaita 1.5).
 
-| Token | px | Used for |
+## STYLE
+
+| Token | Value | Used for |
 | --- | --- | --- |
-| `r_pill` | fully round | every button (Play, Customize, Stop, Preload only, Save), chip, rail icon, window button, drop-down, one-line entry, progress bar, tooltip, scroll handle |
-| `r_panel` | 24 | cards, the side rail, pop-overs, the log and switch text areas (a pill cannot hold several lines), the window itself |
-| `r_mark` | 6 | check marks, menu rows |
+| `black`, `frame_off` | black, clear | what the scene fades up from; the window's border while it is held back (`window.opening`) |
+| `t_scene`, `d_frame`/`t_frame`, `d_ui`/`t_ui`, `rise` | 900 ms; 500 + 700 ms; 1000 + 650 ms; 24 | the opening: scene fade, then the window's border and shadow, then the name and buttons rising 24 px (CSS transitions, `.home.shown`) |
+| `home_pad`, `status_on_scene` | 48, white at 78 % | the home screen's padding and its status line |
+| `hero`, `font_hero`, `track_hero` | 60, Montserrat then Cantarell, 2 | the big name PROTONIDA on the home screen |
+| `tag`, `track_wide` | 12, 1.6 | the line above the name |
+| `on_banner`, `shade_top`, `shade_bottom` | white, a shade to 62 % black | banner text, and the shade that keeps it readable over any picture |
+| `dot`, `r_round` | 8, round | the state dot at the foot of the sidebar |
+| `w_sidebar` | 210 | the sidebar's width |
+| `w_action`, `h_action`, `action_text` | 220, 52, 17 | the Play / Stop button (one size, so the swap moves nothing) |
+| `play_from`, `play_to`, `stop_from`, `stop_to`, `on_action` | sunset orange to pink, night violet, white | Play (the sunset) and Stop (the night sky), taken from the banner; other buttons are stock Adwaita |
+| `s6` … `s36` | Adwaita's 6 px grid | margins and spacing |
 
-A button is never square and never rounded by anything but `r_pill`. If a control needs another radius, add a token and a row here first.
-
-## Size and spacing
-
-- Control heights: `h_sm` 32 (secondary actions, window buttons), `h_md` 40 (the default: buttons, drop-downs, entries), `h_lg` 48 (Play, Customize, Stop and the rail's icons). Buttons that sit side by side share a height.
-- Spacing is a 4 px grid: 4, 8, 12, 16, 24, 40. Pages pad 24 × 40, cards 16 × 24, rows 8 apart inside a card, cards 16 apart.
-- Line widths: `w_line` 1 (borders), `w_focus` 2 (focus ring).
-
-## Type
-
-Montserrat if installed (the heavy name and the wide buttons are made for it), then Cantarell, then the system sans.
-
-| Token | px | Used for |
-| --- | --- | --- |
-| `hero` | 76, black, tracked | the one big name (PROTONIDA) on the Play page |
-| `section` | 20 | headings |
-| `lead` | 16 | the one-line summary of the next start |
-| `body` | 14 | buttons (large), everything else |
-| `secondary` | 13 | row labels, buttons |
-| `caption` | 12 | chips, hints, small buttons |
-| `group` | 11, uppercase, tracked | the label above a card |
-
-Buttons are uppercase and tracked; everything else is sentence case.
-
-## Colour
-
-- Night: `ground` `#0d0716`; panels are translucent violet (`glass` over the scene, `panel` for cards and text areas that must be readable).
-- **Hot pink (`accent`)**: Play, "Optimised Settings", the current page in the rail, the check mark and the progress bar. Nothing else.
-- **Cyan** is a ready or running dot, **sunset orange** a preloading dot, **red (`bad`)** Stop and errors.
-- Text is white with 74 % and 52 % steps.
+State colours are Adwaita's named colours: the dot is `@success_color` when ready or running, `@warning_color` while preloading, `@error_color` after an error.
 
 ## The scene
 
-`draw_scene` draws the backdrop from nothing but shapes (sky gradient, stars, striped sun, two skylines, sea with the sun's reflection, palm silhouettes), always the same. Its colours are the `SCENE` table. **Nothing from the game is used, stored or shipped** (the asset policy). To use your own picture instead, put its path under Paths → Background image; it is read from your disk and never copied into the repository.
+`draw_scene` draws the home screen's scene from nothing but shapes (sky gradient, stars, striped sun, two skylines, sea with the sun's reflection, palm silhouettes), always the same. Its colours are the `SCENE` table. **Nothing from the game is used, stored or shipped** (the asset policy). To use your own picture instead, put its path under Paths → Background image; it is read from your disk and never copied into the repository.
 
 ## States
 
-The chip at the top left says what the launcher is doing: **Ready**, **Starting**, **Running**, **Preloading** or an error (**Not started**, **Ended (exit n)**); its dot takes the colour above. The chip beside it shows the shader cache size (or "empty"). The line under the buttons says why. While shaders are made the bar is real, on the Play and Shaders pages: it is read from the runtime's own progress lines, says which of the two steps it is in (1 shaders, 2 pipelines), the percentage, the counts, and about how long is left (not before 3 % and 20 s, since an earlier guess is noise); it pulses only until the first line arrives. `python3 scripts/protonida-launcher.py --self-test` checks the parser against those lines.
+The header bar (or the sidebar's foot) shows what the launcher is doing: **Ready**, **Starting**, **Running**, **Preloading** or an error (**Not started**, **Ended (exit n)**), with the dot's colour above. The line under the buttons says why. While shaders are made the bar is real, on the home screen, the Start page and the Shaders page: it is read from the runtime's own progress lines, says which of the two steps it is in (1 shaders, 2 pipelines), the percentage, the counts, and about how long is left; it pulses only until the first line arrives. `python3 scripts/protonida-launcher.py --self-test` checks the parser against those lines.
 
 ## Pages
 
-The rail's icons, top to bottom: Play (the hero), Graphics (the F1 menu's settings, Optimised Settings, Save, extra switches), Shaders, Paths, Log.
-
-**Shaders** shows the cache folder, what it holds (shaders, pipelines, translated title), when anything in it last changed, and the last preload made from this launcher; it has the real progress bar, **Preload all shaders**, **Open folder** and **Clear shader cache** (asks first; it runs the runtime's own `clear-shaders`, which keeps saves, settings and the translated title).
-
-## Not done yet
-
-A first-run check that names what is missing, an icon of its own, a light theme (not planned: the look is night only). Track UI in `PLAN.md`.
+**Home** (the scene, the name, the current settings, Play that turns into Stop while the game or a preload runs, Customize), **Start** (Play / Stop, status, start options, shader cache size, Misc → Layout), **Graphics** (Optimised Settings, the F1 menu's settings, extra `--set` switches), **Shaders** (cache folder with an open button, what it holds, when it last changed, the last preload; Preload All Shaders and Clear Shader Cache), **Paths**, **Log**. Save in the header bar keeps the graphics settings and paths and writes the game's settings file.

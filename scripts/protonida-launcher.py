@@ -30,31 +30,34 @@ CONFIG = HOME / ".config" / "protonida-next" / "launcher.json"
 # Until 2026-12-04 the launcher wrote "victory-settings.txt", which nothing reads, so its settings never reached the game.
 SETTINGS_NAME = "sandbar-settings.txt"
 
-# The one table every size, radius and colour of the window comes from (build_css); the same numbers
-# are written down in docs/linux/launcher-style.md. Change a look here, nowhere else.
+# Where the launcher lists its pages (Start → Misc → Layout); the first is the default.
+LAYOUTS = [("tabs", "Tabs across the top"), ("sidebar", "Sidebar (like GNOME Settings)")]
+
+# The few looks libadwaita does not give (the home screen and its opening, the big name, Play and Stop, the state dot) come from this one table
+# (build_css); everything else is stock Adwaita: its colours, rounded window, header bar, boxed lists and pill buttons.
+# docs/linux/launcher-style.md describes the same table. Change a look here, nowhere else.
 STYLE = {
-    # Shape: every button, chip, tab, progress bar and single-line field is a full pill (r_pill); panels, the
-    # side rail and pop-overs are r_panel; check marks r_mark. A text area (many lines) takes r_panel.
-    "r_mark": 6, "r_pill": 999, "r_panel": 24,
-    # Control heights: small, medium (the default), large (Play, Stop, Customize, the rail's icons).
-    "h_sm": 32, "h_md": 40, "h_lg": 48,
-    # Spacing, a 4 px grid.
-    "s4": 4, "s8": 8, "s12": 12, "s16": 16, "s24": 24, "s40": 40,
-    # Type sizes in px: group label, caption, secondary, body, lead, section, title, hero (the big name).
-    "group": 11, "caption": 12, "secondary": 13, "body": 14, "lead": 16, "section": 20, "title": 28, "hero": 76,
-    "font": "Montserrat, Cantarell, sans-serif",
-    # Letter spacing in px (hero name, group labels, buttons) and line widths (borders, focus ring).
-    "track_hero": 2, "track_wide": 1.6, "track": 0.8, "w_line": 1, "w_focus": 2,
-    # Colour: Vice City night, glass panels over the scene, hot pink as the accent, sunset orange and cyan for state.
-    "ground": "#0d0716", "glass": "rgba(20,8,40,0.58)", "panel": "rgba(16,6,32,0.84)", "glass2": "rgba(255,255,255,0.10)",
-    "dim_left": "rgba(9,3,22,0.84)", "dim_right": "rgba(9,3,22,0.10)",
-    "fg": "#ffffff", "fg2": "rgba(255,255,255,0.74)", "fg3": "rgba(255,255,255,0.52)",
-    "fill1": "rgba(255,255,255,0.05)", "fill2": "rgba(255,255,255,0.09)", "fill3": "rgba(255,255,255,0.15)",
-    "line": "rgba(255,255,255,0.10)", "line2": "rgba(255,255,255,0.16)",
-    "accent": "#ff3d9a", "accent_hover": "#ff63b0", "accent_on": "#ffffff", "accent_soft": "rgba(255,61,154,0.30)",
-    "sunset": "#ffa24a", "sunset_soft": "rgba(255,162,74,0.24)",
-    "cyan": "#2de2cf", "cyan_soft": "rgba(45,226,207,0.20)",
-    "bad": "#ff5a5f", "bad_soft": "rgba(255,90,95,0.22)",
+    # Fully round (the state dot).
+    "r_round": 999,
+    # Spacing, Adwaita's 6 px grid.
+    "s6": 6, "s12": 12, "s18": 18, "s24": 24, "s36": 36,
+    # The name on the home screen, the line above it, the state dot.
+    "hero": 60, "tag": 12, "dot": 8,
+    # The Play / Stop button: one size, so swapping them does not move anything.
+    "w_action": 220, "h_action": 52, "action_text": 17,
+    # The sidebar listing the pages (the Sidebar layout).
+    "w_sidebar": 210,
+    # Home screen: what the scene fades up from, the window's border and shadow before they appear, the rise of the name and buttons, and how long each step of the
+    # opening takes (scene, then frame, then the rest), in ms.
+    "black": "#000000", "frame_off": "rgba(255,255,255,0)", "rise": 24,
+    "t_scene": 900, "t_frame": 700, "t_ui": 650, "d_frame": 500, "d_ui": 1000,
+    "home_pad": 48, "status_on_scene": "rgba(255,255,255,0.78)",
+    "font_hero": "Montserrat, Cantarell, sans-serif",
+    "track_hero": 2, "track_wide": 1.6,
+    # Text on the scene, and the shade under it so it stays readable over any picture.
+    "on_banner": "#ffffff", "shade_top": "rgba(0,0,0,0)", "shade_bottom": "rgba(0,0,0,0.62)",
+    # Play and Stop take the scene's colours: the sunset (orange to coral) and the night sky (violet).
+    "play_from": "#ff7f2a", "play_to": "#e8407a", "stop_from": "#3b0e5e", "stop_to": "#6b1f8a", "on_action": "#ffffff",
 }
 
 # The scene behind the window is drawn by draw_scene (nothing from the game is used or stored). Its colours:
@@ -73,8 +76,8 @@ ROWS = [
     ("DLSS", "VICTORY_MENU_DLSS", [("off", "Off"), ("quality", "Quality"), ("balanced", "Balanced"), ("performance", "Performance"),
                                    ("ultraperformance", "Ultra performance"), ("dlaa", "DLAA")]),
     ("Ray tracing", "VICTORY_MENU_RT", [("off", "Off"), ("software", "Software"), ("hardware", "Hardware")]),
-    ("Light estimate", "VICTORY_AMBIENT", [("0.8", "0.8"), ("1", "1"), ("0.5", "0.5"), ("", "Off")]),
-    ("Fog cap", "VICTORY_AMBIENT_AIR", [("1", "1"), ("1.5", "1.5"), ("2", "2"), ("", "None")]),
+    ("Light estimate", "VICTORY_AMBIENT", [("0.8", "0.8"), ("1", "1.0"), ("0.5", "0.5"), ("", "Off")]),
+    ("Fog cap", "VICTORY_AMBIENT_AIR", [("1", "1.0"), ("1.5", "1.5"), ("2", "2.0"), ("", "None")]),
     ("Gray shadow lift", "VICTORY_SHADOW_LIFT", [("0", "Off"), ("0.03", "10%"), ("0.06", "20%"), ("0.09", "30%"), ("0.15", "50%"), ("0.3", "100%")]),
     ("Repainted textures", "VICTORY_PAINTED_EVERY", [("", "Off"), ("4", "Every 4 frames"), ("1", "Every frame")]),
     ("Heat haze / decal defrag", "VICTORY_LEAVE_OUT", [("", "Run both"), ("731a39171b568298", "Heat haze left out"),
@@ -495,56 +498,34 @@ def stop_group(proc: subprocess.Popen, grace: float = 5.0) -> None:
 
 
 def build_css() -> str:
-    """The launcher's stylesheet, made from STYLE only: no size, radius or colour is typed anywhere else.
-
-    docs/linux/launcher-style.md is the written form of the same table."""
+    """The launcher's own stylesheet on top of Adwaita, made from STYLE only (colours of state come from Adwaita's
+    named colours, so they follow light, dark and high contrast). docs/linux/launcher-style.md is the written form."""
     t = STYLE
     return f"""
-window {{ background: transparent; }}
-.root {{ border-radius: {t['r_panel']}px; background: {t['ground']}; color: {t['fg']}; font-family: {t['font']}; font-size: {t['body']}px; }}
-.dim {{ background-image: linear-gradient(90deg, {t['dim_left']}, {t['dim_right']}); }}
-.fg2 {{ color: {t['fg2']}; }}
-.caption {{ font-size: {t['caption']}px; color: {t['fg3']}; }}
-.secondary {{ font-size: {t['secondary']}px; color: {t['fg2']}; }}
-.lead {{ font-size: {t['lead']}px; color: {t['fg2']}; }}
-.section {{ font-size: {t['section']}px; font-weight: 700; }}
-.hero {{ font-size: {t['hero']}px; font-weight: 900; letter-spacing: {t['track_hero']}px; }}
-.group-label {{ font-size: {t['group']}px; font-weight: 700; letter-spacing: {t['track_wide']}px; color: {t['fg3']}; }}
-.page {{ padding: {t['s24']}px {t['s40']}px; }}
-.card {{ background: {t['panel']}; border: {t['w_line']}px solid {t['line']}; border-radius: {t['r_panel']}px; padding: {t['s16']}px {t['s24']}px; }}
-.rail {{ background: {t['glass']}; border: {t['w_line']}px solid {t['line']}; border-radius: {t['r_panel']}px; padding: {t['s12']}px {t['s8']}px; margin: {t['s24']}px 0 {t['s24']}px {t['s24']}px; }}
-.chip {{ background: {t['glass']}; border: {t['w_line']}px solid {t['line']}; border-radius: {t['r_pill']}px; padding: {t['s8']}px {t['s16']}px; font-size: {t['caption']}px; font-weight: 600; color: {t['fg2']}; }}
-.dot {{ min-width: {t['s8']}px; min-height: {t['s8']}px; border-radius: {t['r_pill']}px; background: {t['fg3']}; }}
-.dot.ready, .dot.running {{ background: {t['cyan']}; }}
-.dot.preloading {{ background: {t['sunset']}; }}
-.dot.bad {{ background: {t['bad']}; }}
-button {{ min-height: {t['h_md']}px; padding: 0 {t['s24']}px; border-radius: {t['r_pill']}px; font-size: {t['secondary']}px; font-weight: 700; letter-spacing: {t['track']}px;
-         border: {t['w_line']}px solid {t['line2']}; background: {t['glass']}; background-image: none; box-shadow: none; color: {t['fg']}; }}
-button:hover {{ background: {t['fill3']}; }}
-button:disabled {{ opacity: 0.45; }}
-button.primary {{ background: {t['accent']}; border-color: {t['accent']}; color: {t['accent_on']}; }}
-button.primary:hover {{ background: {t['accent_hover']}; }}
-button.danger {{ color: {t['bad']}; }}
-button.danger:hover {{ background: {t['bad_soft']}; }}
-button.lg {{ min-height: {t['h_lg']}px; font-size: {t['body']}px; padding: 0 {t['s24']}px; }}
-button.sm {{ min-height: {t['h_sm']}px; padding: 0 {t['s16']}px; font-size: {t['caption']}px; }}
-button.icon {{ min-width: {t['h_lg']}px; min-height: {t['h_lg']}px; padding: 0; background: transparent; border-color: transparent; color: {t['fg2']}; }}
-button.icon:hover {{ background: {t['fill3']}; color: {t['fg']}; }}
-button.icon:checked {{ background: {t['accent']}; color: {t['accent_on']}; }}
-button.window {{ min-width: {t['h_sm']}px; min-height: {t['h_sm']}px; padding: 0; background: {t['glass']}; }}
-dropdown > button {{ min-height: {t['h_md']}px; padding: 0 {t['s16']}px; font-weight: 500; letter-spacing: 0; }}
-entry {{ background: {t['fill2']}; border: {t['w_line']}px solid {t['line2']}; border-radius: {t['r_pill']}px; color: {t['fg']}; min-height: {t['h_md']}px; padding: 0 {t['s16']}px; }}
-textview {{ background: {t['panel']}; border: {t['w_line']}px solid {t['line2']}; border-radius: {t['r_panel']}px; color: {t['fg']}; padding: {t['s12']}px; }}
-textview text {{ background: transparent; color: {t['fg']}; }}
-entry:focus-within, dropdown > button:focus, button:focus-visible {{ outline: {t['w_focus']}px solid {t['accent_soft']}; outline-offset: 0; }}
-checkbutton check {{ border-radius: {t['r_mark']}px; min-width: {t['s16']}px; min-height: {t['s16']}px; background: {t['fill2']}; border: {t['w_line']}px solid {t['line2']}; }}
-checkbutton check:checked {{ background: {t['accent']}; border-color: {t['accent']}; color: {t['accent_on']}; }}
-progressbar trough {{ background: {t['fill2']}; min-height: {t['s8']}px; border-radius: {t['r_pill']}px; border: none; }}
-progressbar progress {{ margin: 0; background: {t['accent']}; min-width: 0; min-height: {t['s8']}px; border-radius: {t['r_pill']}px; border: none; }}
-popover contents {{ background: {t['ground']}; border: {t['w_line']}px solid {t['line2']}; border-radius: {t['r_panel']}px; }}
-popover modelbutton, popover row {{ border-radius: {t['r_mark']}px; }}
-tooltip {{ border-radius: {t['r_pill']}px; }}
-scrollbar slider {{ border-radius: {t['r_pill']}px; background: {t['fill3']}; min-width: {t['s8']}px; }}
+.hero {{ font-family: {t['font_hero']}; font-size: {t['hero']}px; font-weight: 900; letter-spacing: {t['track_hero']}px; }}
+.hero-tag {{ font-size: {t['tag']}px; font-weight: 700; letter-spacing: {t['track_wide']}px; }}
+.dot {{ min-width: {t['dot']}px; min-height: {t['dot']}px; border-radius: {t['r_round']}px; background: alpha(currentColor, 0.4); }}
+.dot.ready, .dot.running {{ background: @success_color; }}
+.dot.preloading {{ background: @warning_color; }}
+.dot.bad {{ background: @error_color; }}
+button.play, button.stop {{ background-color: transparent; color: {t['on_action']}; font-size: {t['action_text']}px; font-weight: 800; }}
+button.play {{ background-image: linear-gradient(135deg, {t['play_from']}, {t['play_to']}); }}
+button.stop {{ background-image: linear-gradient(135deg, {t['stop_from']}, {t['stop_to']}); }}
+button.play:hover, button.stop:hover {{ filter: brightness(1.1); }}
+button.play:active, button.stop:active {{ filter: brightness(0.9); }}
+.home {{ background: {t['black']}; }}
+.home-scene {{ opacity: 0; transition: opacity {t['t_scene']}ms ease-out; }}
+.home-shade {{ background-image: linear-gradient(180deg, {t['shade_top']}, {t['shade_bottom']}); opacity: 0; transition: opacity {t['t_scene']}ms ease-out; }}
+window {{ transition: outline-color {t['t_frame']}ms ease-out, box-shadow {t['t_frame']}ms ease-out; }}
+window.opening {{ outline-color: {t['frame_off']}; box-shadow: none; }}
+.home-ui {{ opacity: 0; transform: translateY({t['rise']}px); transition: opacity {t['t_ui']}ms ease-out {t['d_ui']}ms, transform {t['t_ui']}ms ease-out {t['d_ui']}ms; }}
+.home.shown .home-scene, .home.shown .home-shade, .home.shown .home-ui {{ opacity: 1; }}
+.home.shown .home-ui {{ transform: none; }}
+.home headerbar {{ background: transparent; box-shadow: none; color: {t['on_banner']}; }}
+.home-text {{ padding: {t['home_pad']}px; color: {t['on_banner']}; }}
+.home-status {{ color: {t['status_on_scene']}; }}
+button.home-link {{ color: {t['on_banner']}; margin-top: {t['s6']}px; }}
+.log-view {{ padding: {t['s12']}px; background: transparent; }}
 """
 
 
@@ -778,159 +759,207 @@ def run_gui() -> None:
     import gi
     gi.require_version("Gtk", "4.0")
     gi.require_version("Gdk", "4.0")
-    from gi.repository import Gdk, GLib, Gtk
+    try:
+        gi.require_version("Adw", "1")
+        from gi.repository import Adw
+    except (ValueError, ImportError):
+        sys.exit("The launcher needs libadwaita 1.4 or newer for PyGObject (Fedora: sudo dnf install libadwaita; "
+                 "Debian/Ubuntu: sudo apt install gir1.2-adw-1).")
+    from gi.repository import Gdk, GLib, GObject, Gtk
 
     def css_class(widget, *names):
         for n in names:
             widget.add_css_class(n)
         return widget
 
-    def page(*children, hero=False) -> "Gtk.ScrolledWindow":
-        box = css_class(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=STYLE["s16"]), "page")
-        for c in children:
-            box.append(c)
-        scroll = Gtk.ScrolledWindow(vexpand=True, hexpand=True)
-        scroll.set_child(box)
-        return scroll
-
-    def card(*children, spacing=STYLE["s12"]) -> "Gtk.Box":
-        box = css_class(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=spacing), "card")
-        for c in children:
-            box.append(c)
-        return box
-
-    def group_label(text):
-        return css_class(Gtk.Label(label=text.upper(), xalign=0), "group-label")
-
-    def icon_button(icon, tip, handler=None, toggle=False):
-        b = Gtk.ToggleButton() if toggle else Gtk.Button()
-        b.set_icon_name(icon)
-        b.set_tooltip_text(tip)
-        css_class(b, "icon")
+    def pill(label, *classes, handler=None):
+        b = css_class(Gtk.Button(label=label, valign=Gtk.Align.CENTER), "pill", *classes)
         if handler:
-            b.connect("toggled" if toggle else "clicked", handler)
+            b.connect("clicked", handler)
         return b
 
-    def chip(text, dot=False):
-        box = css_class(Gtk.Box(spacing=STYLE["s8"], valign=Gtk.Align.CENTER), "chip")
-        d = css_class(Gtk.Box(valign=Gtk.Align.CENTER), "dot") if dot else None
-        if d:
-            box.append(d)
-        label = Gtk.Label(label=text)
-        box.append(label)
-        return box, label, d
+    def small(label, *classes, handler=None):
+        b = css_class(Gtk.Button(label=label, valign=Gtk.Align.CENTER), *classes)
+        if handler:
+            b.connect("clicked", handler)
+        return b
 
-    class Window(Gtk.ApplicationWindow):
+    def info_row(title):
+        """A boxed-list row whose subtitle is the value (plain text: paths may hold '&' or '<')."""
+        row = Adw.ActionRow(title=title, use_markup=False)
+        row.set_subtitle_selectable(True)
+        css_class(row, "property")
+        return row
+
+    def group(title="", description="", *children, suffix=None):
+        g = Adw.PreferencesGroup(title=title, description=description)
+        for c in children:
+            g.add(c)
+        if suffix:
+            g.set_header_suffix(suffix)
+        return g
+
+    def prefs_page(*groups):
+        p = Adw.PreferencesPage()
+        for g in groups:
+            p.add(g)
+        return p
+
+    class Window(Adw.ApplicationWindow):
         def __init__(self, app):
             super().__init__(application=app, title="Protonida-NEXT")
-            self.set_default_size(1100, 700)
-            self.set_decorated(False)
+            self.set_default_size(1000, 760)
             self.cfg = load_config()
             self.proc = None
             self.applying = False
             self.pulse_id = 0
             self.mode, self.recorded, self.began, self.cache_total = None, False, 0.0, 0
-            Gtk.Settings.get_default().set_property("gtk-application-prefer-dark-theme", True)
             provider = Gtk.CssProvider()
             provider.load_from_string(build_css())
             Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 
-            # The scene (your own picture if one is set under Paths, else the drawn one), a dim layer, then the interface.
-            overlay = css_class(Gtk.Overlay(), "root")
-            self.set_child(overlay)
-            self.scene = Gtk.DrawingArea(hexpand=True, vexpand=True)
+            # Two views, cross-faded: the home screen (the retrowave scene, the name, Play and Customize) and the app (the
+            # pages: Start, Graphics, Shaders, Paths, Log), reached with Customize. The app's pages are tabs across the top
+            # by default, or a sidebar like GNOME Settings (Start → Misc → Layout, read when the launcher opens).
+            self.dots, self.state_labels, self.actions = [], [], []
+            self.top = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE, transition_duration=350)
+            self.toasts = Adw.ToastOverlay(child=self.top)
+            self.set_content(self.toasts)
+            self.stack = Adw.ViewStack(vexpand=True)
+            sidebar_layout = self.cfg.get("layout") == "sidebar"
+
+            def state_box(**kw):
+                box = Gtk.Box(spacing=STYLE["s6"], valign=Gtk.Align.CENTER, **kw)
+                dot = css_class(Gtk.Box(valign=Gtk.Align.CENTER), "dot", "ready")
+                label = css_class(Gtk.Label(label="Ready", xalign=0), "caption-heading")
+                box.append(dot)
+                box.append(label)
+                self.dots.append(dot)
+                self.state_labels.append(label)
+                return box
+
+            def action_stack():
+                """Play and Stop share one spot: Stop takes Play's place while the game (or a preload) runs."""
+                play_btn = pill("Play", "play", handler=self.on_launch)
+                stop_btn = pill("Stop", "stop", handler=self.on_stop)
+                s = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE, halign=Gtk.Align.CENTER)
+                for name, b in (("play", play_btn), ("stop", stop_btn)):
+                    b.set_valign(Gtk.Align.FILL)
+                    s.add_named(b, name)
+                s.set_size_request(STYLE["w_action"], STYLE["h_action"])
+                self.actions.append(s)
+                return s, play_btn
+
+            def home_button():
+                b = css_class(Gtk.Button(icon_name="go-home-symbolic", tooltip_text="Home"), "flat")
+                b.connect("clicked", lambda _b: self.top.set_visible_child_name("home"))
+                return b
+
+            self.save_btn = small("Save", handler=self.on_save)
+            self.save_btn.set_tooltip_text("Keep the graphics settings and paths, and write the game's settings file")
+            if sidebar_layout:
+                self.sidebar = css_class(Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE, vexpand=True), "navigation-sidebar")
+                self.sidebar.connect("row-selected", lambda _l, row: row and self.stack.set_visible_child_name(row.page))
+                side = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+                side.append(self.sidebar)
+                side.append(state_box(margin_start=STYLE["s18"], margin_end=STYLE["s18"], margin_bottom=STYLE["s18"]))
+                side_view = Adw.ToolbarView(content=side)
+                side_header = Adw.HeaderBar(show_end_title_buttons=False,
+                                            title_widget=Adw.WindowTitle(title="Protonida", subtitle=version()))
+                side_header.pack_start(home_button())
+                side_view.add_top_bar(side_header)
+                self.page_title = Adw.WindowTitle(title="Start")
+                header = Adw.HeaderBar(show_start_title_buttons=False, title_widget=self.page_title)
+                header.pack_end(self.save_btn)
+                view = Adw.ToolbarView(content=self.stack)
+                view.add_top_bar(header)
+                app_view = Adw.OverlaySplitView(sidebar=side_view, content=view, min_sidebar_width=STYLE["w_sidebar"],
+                                                max_sidebar_width=STYLE["w_sidebar"])
+            else:
+                self.sidebar, self.page_title = None, None
+                header = Adw.HeaderBar(title_widget=Adw.ViewSwitcher(stack=self.stack, policy=Adw.ViewSwitcherPolicy.WIDE))
+                header.pack_start(home_button())
+                header.pack_start(state_box(margin_start=STYLE["s6"]))
+                header.pack_end(self.save_btn)
+                app_view = Adw.ToolbarView(content=self.stack)
+                app_view.add_top_bar(header)
+            self.stack.connect("notify::visible-child-name", lambda *_: self.on_page())
+
+            # Home: the scene fills the window (or your own picture, set under Paths); on opening it fades up from black, then
+            # the window's border appears, then the name and the buttons rise into place (build_css: .home.shown, window.opening).
+            self.home = css_class(Gtk.Overlay(), "home")
+            self.scene = css_class(Gtk.DrawingArea(hexpand=True, vexpand=True), "home-scene")
             self.scene.set_draw_func(lambda _a, cr, w, h: draw_scene(cr, w, h))
-            self.picture = Gtk.Picture(hexpand=True, vexpand=True, content_fit=Gtk.ContentFit.COVER, visible=False)
-            overlay.set_child(self.scene)
-            overlay.add_overlay(self.picture)
-            dim = css_class(Gtk.Box(), "dim")
-            dim.set_can_target(False)
-            overlay.add_overlay(dim)
-            ui = Gtk.Box()
-            overlay.add_overlay(ui)
+            self.picture = css_class(Gtk.Picture(hexpand=True, vexpand=True, content_fit=Gtk.ContentFit.COVER, visible=False), "home-scene")
+            self.home.set_child(self.scene)
+            self.home.add_overlay(self.picture)
+            shade = css_class(Gtk.Box(), "home-shade")
+            shade.set_can_target(False)
+            self.home.add_overlay(shade)
+            home_header = css_class(Adw.HeaderBar(show_title=False), "flat", "home-ui")
+            home_header.pack_start(state_box(margin_start=STYLE["s12"]))
+            home_bar = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.START)
+            home_bar.append(home_header)
+            self.home.add_overlay(home_bar)
+            hero = css_class(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.END, halign=Gtk.Align.START),
+                             "home-ui", "home-text")
+            hero.append(css_class(Gtk.Label(label=f"NEXT · XBOX SERIES ON LINUX · {version()}".strip(" ·"), xalign=0), "hero-tag"))
+            hero.append(css_class(Gtk.Label(label="PROTONIDA", xalign=0), "hero"))
+            self.summary = Gtk.Label(label="", xalign=0, wrap=True)
+            hero.append(self.summary)
+            home_action, self.play_btn = action_stack()
+            home_action.set_halign(Gtk.Align.START)
+            home_action.set_margin_top(STYLE["s24"])
+            customize = css_class(Gtk.Button(label="Customize", halign=Gtk.Align.START), "flat", "pill", "home-link")
+            customize.set_size_request(STYLE["w_action"], -1)
+            customize.connect("clicked", lambda _b: self.open_app("start"))
+            self.progress3 = Gtk.ProgressBar(visible=False, margin_top=STYLE["s12"])
+            self.progress3.set_size_request(STYLE["w_action"], -1)
+            self.progress3.set_halign(Gtk.Align.START)
+            self.home_status = css_class(Gtk.Label(xalign=0, wrap=True, max_width_chars=60, margin_top=STYLE["s6"]), "home-status")
+            for w in (home_action, customize, self.progress3, self.home_status):
+                hero.append(w)
+            self.home.add_overlay(hero)
+            self.top.add_named(self.home, "home")
+            self.top.add_named(app_view, "app")
 
-            # Side rail: one icon per page, the current page filled with the accent; shader preload at the bottom.
-            self.stack = Gtk.Stack(vexpand=True, hexpand=True, transition_type=Gtk.StackTransitionType.CROSSFADE)
-            rail = css_class(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=STYLE["s8"], valign=Gtk.Align.FILL), "rail")
-            self.nav = {}
-            first = None
-            for name, icon, tip in (("play", "input-gaming-symbolic", "Play"), ("graphics", "view-grid-symbolic", "Graphics"),
-                                    ("shaders", "drive-harddisk-symbolic", "Shaders"), ("paths", "preferences-system-symbolic", "Paths"), ("log", "utilities-terminal-symbolic", "Log")):
-                b = icon_button(icon, tip, lambda btn, n=name: self.on_nav(n, btn), toggle=True)
-                if first is None:
-                    first = b
-                else:
-                    b.set_group(first)
-                rail.append(b)
-                self.nav[name] = b
-            rail.append(Gtk.Box(vexpand=True))
-            ui.append(rail)
+            # Start: what a start does (status, Play / Stop, start options) and Misc.
+            start_action, start_play = action_stack()
+            self.progress = Gtk.ProgressBar(visible=False, hexpand=True)
+            self.status = css_class(Gtk.Label(label="Ready. Settings apply on the next start; shaders are made once and kept.",
+                                              wrap=True, justify=Gtk.Justification.CENTER), "dim-label")
+            self.status.bind_property("label", self.home_status, "label", GObject.BindingFlags.SYNC_CREATE)
+            self.preload_first = Adw.SwitchRow(title="Make every shader before the game starts", subtitle="About 20 minutes, once")
+            self.skip_intro = Adw.SwitchRow(title="Skip the intro movies", subtitle="Movies during play still run")
+            preload_row = Adw.ActionRow(title="Preload only", subtitle="Make the shaders now, without starting the game")
+            self.preload_btn = small("Preload", handler=self.on_preload)
+            preload_row.add_suffix(self.preload_btn)
+            self.cache_label = info_row("Shader cache")
+            self.cache_label.set_subtitle("…")
+            self.layout_row = Adw.ComboRow(title="Layout", subtitle="Where the pages are listed; used from the next opening",
+                                           model=Gtk.StringList.new([label for _, label in LAYOUTS]))
+            self.layout_row.set_selected(next((i for i, (v, _) in enumerate(LAYOUTS) if v == self.cfg.get("layout")), 0))
+            self.run_btns = [self.play_btn, start_play, self.preload_btn]
+            play = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=STYLE["s24"])
+            for w in (start_action, self.progress, self.status,
+                      group("Start", "", self.preload_first, self.skip_intro, preload_row, self.cache_label),
+                      group("Misc", "", self.layout_row)):
+                play.append(w)
+            clamp = Adw.Clamp(maximum_size=900, child=play, margin_top=STYLE["s24"], margin_bottom=STYLE["s24"],
+                              margin_start=STYLE["s12"], margin_end=STYLE["s12"])
+            self.stack.add_titled_with_icon(Gtk.ScrolledWindow(child=clamp, hscrollbar_policy=Gtk.PolicyType.NEVER),
+                                            "start", "Start", "media-playback-start-symbolic")
 
-            main = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True)
-            ui.append(main)
-            # Top bar: state, shader cache, build; drag the window by it.
-            top = Gtk.Box(spacing=STYLE["s8"])
-            for side in ("top", "start", "end"):
-                getattr(top, f"set_margin_{side}")(STYLE["s24"] if side != "start" else STYLE["s40"])
-            top.set_margin_end(STYLE["s24"])
-            self.state_chip, self.state_label, self.state_dot = chip("Ready", dot=True)
-            self.state_dot.add_css_class("ready")
-            self.cache_chip, self.cache_label, _ = chip("")
-            build_chip, _, _ = chip(f"Protonida-NEXT {version()}".strip())
-            for c in (self.state_chip, self.cache_chip, Gtk.Box(hexpand=True), build_chip):
-                top.append(c)
-            for icon, tip, handler in (("window-minimize-symbolic", "Minimize", lambda _b: self.minimize()),
-                                       ("window-close-symbolic", "Close", lambda _b: self.close())):
-                b = css_class(Gtk.Button(icon_name=icon, tooltip_text=tip), "window")
-                b.connect("clicked", handler)
-                top.append(b)
-            handle = Gtk.WindowHandle()
-            handle.set_child(top)
-            main.append(handle)
-            main.append(self.stack)
-
-            # Play: the hero.
-            tag = css_class(Gtk.Label(label="NEXT · XBOX SERIES ON LINUX", xalign=0), "group-label")
-            hero = css_class(Gtk.Label(label="PROTONIDA", xalign=0), "hero")
-            self.summary = css_class(Gtk.Label(label="", xalign=0, wrap=True), "lead")
-            blurb = css_class(Gtk.Label(label="Vice City, the keys and the neon, on this laptop.\nSettings apply on the next start; shaders are made once and kept.", xalign=0, wrap=True, max_width_chars=46), "secondary")
-            self.status = css_class(Gtk.Label(label="Ready.", xalign=0, wrap=True), "secondary")
-            self.progress = Gtk.ProgressBar(visible=False, hexpand=False)
-            self.progress.set_size_request(320, -1)
-            self.progress.set_halign(Gtk.Align.START)
-            self.play_btn = css_class(Gtk.Button(label="PLAY"), "primary", "lg")
-            self.play_btn.connect("clicked", self.on_launch)
-            custom_btn = css_class(Gtk.Button(label="CUSTOMIZE"), "lg")
-            custom_btn.connect("clicked", lambda _b: self.nav["graphics"].set_active(True))
-            self.stop_btn = css_class(Gtk.Button(label="STOP"), "danger", "lg")
-            self.stop_btn.connect("clicked", self.on_stop)
-            buttons = Gtk.Box(spacing=STYLE["s8"], margin_top=STYLE["s12"])
-            for b in (self.play_btn, custom_btn, self.stop_btn):
-                buttons.append(b)
-            self.preload_first = Gtk.CheckButton(label="Make every shader before the game starts (about 20 minutes)")
-            self.skip_intro = Gtk.CheckButton(label="Skip the intro movies")
-            self.preload_btn = css_class(Gtk.Button(label="PRELOAD ONLY"), "sm")
-            self.preload_btn.connect("clicked", self.on_preload)
-            foot = Gtk.Box(spacing=STYLE["s16"], valign=Gtk.Align.END, vexpand=True)
-            foot.append(self.preload_first)
-            foot.append(self.skip_intro)
-            foot.append(self.preload_btn)
-            self.run_btns = [self.play_btn, self.preload_btn]
-            heroes = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=STYLE["s8"], valign=Gtk.Align.CENTER, vexpand=True)
-            for w in (tag, hero, self.summary, blurb, buttons, self.progress, self.status):
-                heroes.append(w)
-            play = page(heroes, foot)
-            self.stack.add_titled(play, "play", "Play")
-
-            # Graphics
-            grid = Gtk.Grid(column_spacing=STYLE["s24"], row_spacing=STYLE["s8"])
+            # Graphics: Optimised Settings first, then the F1 menu's rows, then extra switches.
+            self.hw = detect_hardware()
+            self.hw_label = Adw.ActionRow(title="Optimised Settings", subtitle="This machine: " + describe_hardware(self.hw), use_markup=False)
+            self.hw_label.add_suffix(small("Apply", "suggested-action", handler=self.on_optimised))
             self.drops = {}
-            for i, (label, key, choices) in enumerate(ROWS):
-                drop = Gtk.DropDown.new_from_strings([c[1] for c in choices])
-                drop.set_hexpand(True)
+            rows = []
+            for label, key, choices in ROWS:
+                drop = Adw.ComboRow(title=label, model=Gtk.StringList.new([c[1] for c in choices]))
                 drop.connect("notify::selected", self.on_row, key)
-                grid.attach(css_class(Gtk.Label(label=label, xalign=0), "secondary"), 0, i, 1, 1)
-                grid.attach(drop, 1, i, 1, 1)
+                rows.append(drop)
                 self.drops[key] = drop
             self.streamline = dlss_ready(self.cfg)
             note = "Texture and foliage detail are fixed by the console profile in this build (no separate setting)."
@@ -939,93 +968,123 @@ def run_gui() -> None:
                 note += "\nDLSS: needs the Streamline SDK beside victory.exe and Proton 11.0's nvapi (Steam) here (stays off)."
             else:
                 note += "\nDLSS: use it with Series S (render size picks the mode). Series X with DLSS is slow (3-9 fps) and lost the device once in 7 runs here (textures corrupted before 2026-12-03)."
-            note_label = css_class(Gtk.Label(label=note, xalign=0, wrap=True), "caption")
-            self.extra = Gtk.TextView(monospace=True)
-            self.extra.set_size_request(-1, 72)
-            gbuttons = Gtk.Box(spacing=STYLE["s8"])
-            for label, handler, extra in (("OPTIMISED SETTINGS", self.on_optimised, "primary"), ("SAVE", self.on_save, None)):
-                b = css_class(Gtk.Button(label=label), "sm")
-                if extra:
-                    b.add_css_class(extra)
-                b.connect("clicked", handler)
-                gbuttons.append(b)
-            gfoot = css_class(Gtk.Label(label="The game's F1 menu changes these too.", xalign=0), "caption")
-            self.hw = detect_hardware()
-            self.hw_label = css_class(Gtk.Label(label="This machine: " + describe_hardware(self.hw), xalign=0, wrap=True), "caption")
-            self.stack.add_titled(page(gbuttons, self.hw_label, group_label("Graphics"), card(grid, note_label, gfoot),
-                                       group_label("Extra --set switches (VAR=value per line)"), self.extra), "graphics", "Graphics")
+            note_label = css_class(Gtk.Label(label=note, xalign=0, wrap=True, margin_top=STYLE["s12"]), "caption", "dim-label")
+            self.extra = css_class(Gtk.TextView(monospace=True, wrap_mode=Gtk.WrapMode.CHAR), "log-view")
+            extra_box = css_class(Gtk.ScrolledWindow(child=self.extra, min_content_height=88), "card")
+            self.stack.add_titled_with_icon(prefs_page(
+                group("Recommended", "Picks settings from this machine's processor, graphics card, memory and power.", self.hw_label),
+                group("Graphics", "The game's F1 menu changes these too.", *rows, note_label),
+                group("Extra --set switches", "VAR=value, one per line.", extra_box)),
+                "graphics", "Graphics", "preferences-desktop-display-symbolic")
 
             # Shaders: what the cache holds, and what can be done with it.
-            self.cache_where = css_class(Gtk.Label(label="", xalign=0, wrap=True), "secondary")
-            self.cache_size = css_class(Gtk.Label(label="…", xalign=0, wrap=True), "secondary")
-            self.cache_when = css_class(Gtk.Label(label="", xalign=0), "secondary")
-            self.cache_last = css_class(Gtk.Label(label="", xalign=0, wrap=True), "secondary")
-            open_btn = css_class(Gtk.Button(label="OPEN FOLDER"), "sm")
+            self.cache_where, self.cache_size, self.cache_when, self.cache_last = (
+                info_row(n) for n in ("Folder", "Holds", "Last written", "Last preload here"))
+            open_btn = css_class(Gtk.Button(icon_name="folder-open-symbolic", tooltip_text="Open folder", valign=Gtk.Align.CENTER), "flat")
             open_btn.connect("clicked", self.on_open_cache)
-            info = Gtk.Grid(column_spacing=STYLE["s24"], row_spacing=STYLE["s8"])
-            for i, (name, widget) in enumerate((("Folder", self.cache_where), ("Holds", self.cache_size),
-                                                ("Last written", self.cache_when), ("Last preload here", self.cache_last))):
-                info.attach(css_class(Gtk.Label(label=name, xalign=0, yalign=0), "caption"), 0, i, 1, 1)
-                info.attach(widget, 1, i, 1, 1)
+            self.cache_where.add_suffix(open_btn)
             self.progress2 = Gtk.ProgressBar(visible=False, hexpand=True)
-            self.progress_text2 = css_class(Gtk.Label(label="", xalign=0, wrap=True), "secondary")
-            self.preload_all = css_class(Gtk.Button(label="PRELOAD ALL SHADERS"), "primary", "sm")
-            self.preload_all.connect("clicked", self.on_preload)
-            self.clear_btn = css_class(Gtk.Button(label="CLEAR SHADER CACHE"), "danger", "sm")
-            self.clear_btn.connect("clicked", self.on_clear)
+            self.progress_text2 = css_class(Gtk.Label(label="", xalign=0, wrap=True), "dim-label")
+            self.preload_all = pill("Preload All Shaders", "suggested-action", handler=self.on_preload)
+            self.clear_btn = pill("Clear Shader Cache", "destructive-action", handler=self.on_clear)
             self.run_btns += [self.preload_all, self.clear_btn]
-            sbuttons = Gtk.Box(spacing=STYLE["s8"])
-            for b in (self.preload_all, open_btn, self.clear_btn):
-                sbuttons.append(b)
-            sblurb = css_class(Gtk.Label(label="Preload makes every shader and pipeline once, so the game does not stop to build them (about 20 minutes; "
-                                               "stopping keeps what is done). Clearing deletes the shaders and pipelines only; saves, settings and the "
-                                               "translated title stay.", xalign=0, wrap=True), "caption")
-            self.stack.add_titled(page(group_label("Shader cache"), card(info), group_label("Shaders"),
-                                       card(self.progress2, self.progress_text2, sbuttons, sblurb)), "shaders", "Shaders")
+            sbuttons = Gtk.Box(spacing=STYLE["s12"], margin_top=STYLE["s12"])
+            sbuttons.append(self.preload_all)
+            sbuttons.append(self.clear_btn)
+            pbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=STYLE["s12"])
+            for w in (self.progress2, self.progress_text2, sbuttons):
+                pbox.append(w)
+            self.stack.add_titled_with_icon(prefs_page(
+                group("Shader cache", "", self.cache_where, self.cache_size, self.cache_when, self.cache_last),
+                group("Preload", "Preload makes every shader and pipeline once, so the game does not stop to build them (about 20 "
+                      "minutes; stopping keeps what is done). Clearing deletes the shaders and pipelines only; saves, settings and "
+                      "the translated title stay.", pbox)),
+                "shaders", "Shaders", "drive-harddisk-symbolic")
 
             # Paths
-            pgrid = Gtk.Grid(column_spacing=STYLE["s24"], row_spacing=STYLE["s8"])
             self.entries = {}
-            for i, (key, label, _) in enumerate(PATHS):
-                entry = Gtk.Entry(hexpand=True)
-                pgrid.attach(css_class(Gtk.Label(label=label, xalign=0), "secondary"), 0, i, 1, 1)
-                pgrid.attach(entry, 1, i, 1, 1)
+            prow = []
+            for key, label, _ in PATHS:
+                entry = Adw.EntryRow(title=label, use_markup=False)
+                prow.append(entry)
                 self.entries[key] = entry
-            save_paths = css_class(Gtk.Button(label="SAVE", halign=Gtk.Align.START), "sm")
-            save_paths.connect("clicked", self.on_save)
-            self.stack.add_titled(page(group_label("Where things are"), card(pgrid), save_paths), "paths", "Paths")
+            self.stack.add_titled_with_icon(prefs_page(group("Where things are", "Save keeps them.", *prow)),
+                                            "paths", "Paths", "folder-symbolic")
 
             # Log
-            self.log = Gtk.TextView(editable=False, monospace=True, vexpand=True)
-            self.log.set_size_request(-1, 360)
-            self.stack.add_titled(page(group_label("Output of the running game"), self.log), "log", "Log")
+            self.log = css_class(Gtk.TextView(editable=False, monospace=True, cursor_visible=False), "log-view")
+            log_scroll = css_class(Gtk.ScrolledWindow(child=self.log, vexpand=True), "card")
+            log_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=STYLE["s12"], margin_top=STYLE["s24"],
+                              margin_bottom=STYLE["s24"], margin_start=STYLE["s24"], margin_end=STYLE["s24"])
+            log_box.append(css_class(Gtk.Label(label="Output of the running game", xalign=0), "heading"))
+            log_box.append(log_scroll)
+            self.stack.add_titled_with_icon(log_box, "log", "Log", "utilities-terminal-symbolic")
 
             self.lines = []
             self.apply(self.cfg)
-            self.nav["play"].set_active(True)
+            if self.sidebar:
+                for name in ("start", "graphics", "shaders", "paths", "log"):
+                    pg = self.stack.get_page(self.stack.get_child_by_name(name))
+                    box = Gtk.Box(spacing=STYLE["s12"], margin_top=STYLE["s6"], margin_bottom=STYLE["s6"])
+                    box.append(Gtk.Image(icon_name=pg.get_icon_name()))
+                    box.append(Gtk.Label(label=pg.get_title(), xalign=0))
+                    row = Gtk.ListBoxRow(child=box)
+                    row.page = name
+                    self.sidebar.append(row)
+            self.stack.set_visible_child_name("start")
+            self.on_page()
+            self.top.set_visible_child_name("home")
+            # The opening: the scene fades up from black, then the window's own border and shadow (held back by
+            # .opening) fade in, then the name and buttons rise.
+            self.add_css_class("opening")
+            def opening():
+                self.home.add_css_class("shown")
+                GLib.timeout_add(STYLE["d_frame"], lambda: self.remove_css_class("opening"))
+                return False
+            self.connect("map", lambda *_: GLib.timeout_add(60, opening))
             self.refresh_cache()
+            if prefix_server_running(self.cfg["prefix"]):  # a game started before this window opened can still be stopped
+                self.show_running(True)
+                self.set_state("running", "Running")
             self.play_btn.grab_focus()
 
-        def on_nav(self, name, btn):
-            if btn.get_active():
-                self.stack.set_visible_child_name(name)
+        def on_page(self):
+            """Keeps the sidebar's selection and the header's title on the page shown (Customize jumps to Graphics)."""
+            name = self.stack.get_visible_child_name()
+            if not self.sidebar:
+                return
+            self.page_title.set_title(self.stack.get_page(self.stack.get_visible_child()).get_title())
+            row = next((r for r in self.sidebar if getattr(r, "page", None) == name), None)
+            if row and self.sidebar.get_selected_row() is not row:
+                self.sidebar.select_row(row)
+
+        def open_app(self, page):
+            self.stack.set_visible_child_name(page)
+            self.top.set_visible_child_name("app")
+
+        def show_running(self, running):
+            for s in self.actions:
+                s.set_visible_child_name("stop" if running else "play")
+
+        def toast(self, text):
+            self.toasts.add_toast(Adw.Toast(title=GLib.markup_escape_text(text), timeout=3))
 
         def refresh_cache(self):
             """Reads the cache folder off the main thread (it is a few GB in many files), then shows it."""
             cache = self.cfg["cache_dir"]
-            self.cache_where.set_label(cache)
+            self.cache_where.set_subtitle(cache)
             def work():
                 GLib.idle_add(self.show_cache, cache_report(cache))
             threading.Thread(target=work, daemon=True).start()
 
         def show_cache(self, rep):
             self.cache_total = rep["total"]
-            self.cache_label.set_label("Shader cache: empty" if not rep["total"] else f"Shader cache: {rep['total'] / 1e9:.1f} GB")
+            self.cache_label.set_subtitle("Empty" if not rep["total"] else f"{rep['total'] / 1e9:.1f} GB")
             parts = [f"{n} {sz / 1e9:.1f} GB" for n, sz in sorted(rep["sizes"].items(), key=lambda kv: -kv[1]) if sz >= 5e6]
-            self.cache_size.set_label(f"{rep['total'] / 1e9:.1f} GB  ({', '.join(parts)})" if parts else "Nothing yet")
-            self.cache_when.set_label(time.strftime("%b %d, %H:%M", time.localtime(rep["newest"])) if rep["newest"] else "—")
+            self.cache_size.set_subtitle(f"{rep['total'] / 1e9:.1f} GB  ({', '.join(parts)})" if parts else "Nothing yet")
+            self.cache_when.set_subtitle(time.strftime("%b %d, %H:%M", time.localtime(rep["newest"])) if rep["newest"] else "—")
             last = self.cfg.get("last_preload")
-            self.cache_last.set_label(
+            self.cache_last.set_subtitle(
                 f"{time.strftime('%b %d, %H:%M', time.localtime(last['at']))} · {last['version']} · {last['minutes']} min"
                 if last else "None from this launcher yet")
             return False
@@ -1034,21 +1093,29 @@ def run_gui() -> None:
             subprocess.Popen(["xdg-open", self.cfg["cache_dir"]], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
         def on_clear(self, _b):
-            dialog = Gtk.AlertDialog()
-            dialog.set_message("Clear the shader cache?")
-            dialog.set_detail(f"This deletes the translated shaders and pipelines ({getattr(self, 'cache_total', 0) / 1e9:.1f} GB held now). "
-                              "The next start makes them again, about 20 minutes with a preload. Saves, settings and the translated title are kept.")
-            dialog.set_buttons(["Cancel", "Clear shader cache"])
-            dialog.set_cancel_button(0)
-            dialog.set_default_button(0)
-            dialog.choose(self, None, self.on_clear_answer)
+            heading = "Clear the shader cache?"
+            body = (f"This deletes the translated shaders and pipelines ({getattr(self, 'cache_total', 0) / 1e9:.1f} GB held now). "
+                    "The next start makes them again, about 20 minutes with a preload. Saves, settings and the translated title are kept.")
+            if hasattr(Adw, "AlertDialog"):  # libadwaita 1.5+
+                dialog = Adw.AlertDialog(heading=heading, body=body)
+                dialog.add_response("cancel", "Cancel")
+                dialog.add_response("clear", "Clear Shader Cache")
+                dialog.set_response_appearance("clear", Adw.ResponseAppearance.DESTRUCTIVE)
+                dialog.set_default_response("cancel")
+                dialog.set_close_response("cancel")
+                dialog.connect("response", lambda _d, r: r == "clear" and self.do_clear())
+                dialog.present(self)
+            else:
+                dialog = Adw.MessageDialog(transient_for=self, heading=heading, body=body)
+                dialog.add_response("cancel", "Cancel")
+                dialog.add_response("clear", "Clear Shader Cache")
+                dialog.set_response_appearance("clear", Adw.ResponseAppearance.DESTRUCTIVE)
+                dialog.set_default_response("cancel")
+                dialog.set_close_response("cancel")
+                dialog.connect("response", lambda _d, r: r == "clear" and self.do_clear())
+                dialog.present()
 
-        def on_clear_answer(self, dialog, result):
-            try:
-                if dialog.choose_finish(result) != 1:
-                    return
-            except GLib.Error:
-                return
+        def do_clear(self):
             self.status.set_label("Clearing the shader cache…")
             self.progress_text2.set_label("Clearing the shader cache…")
             cfg = dict(self.collect())
@@ -1060,6 +1127,7 @@ def run_gui() -> None:
         def after_clear(self, ok, text):
             self.status.set_label(text)
             self.progress_text2.set_label(text)
+            self.toast(text)
             self.refresh_cache()
             return False
 
@@ -1069,31 +1137,33 @@ def run_gui() -> None:
 
         def show_progress(self, fraction, text):
             """A real bar and its words on the Play page and the Shaders page; `fraction` None: busy, no count yet."""
-            for bar in (self.progress, self.progress2):
+            for bar in (self.progress, self.progress2, self.progress3):
                 bar.set_visible(True)
             for label in (self.status, self.progress_text2):
                 label.set_label(text)
             if fraction is None:
                 if not self.pulse_id:
-                    self.pulse_id = GLib.timeout_add(120, lambda: (self.progress.pulse(), self.progress2.pulse(), True)[2])
+                    self.pulse_id = GLib.timeout_add(120, lambda: [b.pulse() for b in (self.progress, self.progress2, self.progress3)] and True)
             else:
                 self.stop_pulse(hide=False)
-                for bar in (self.progress, self.progress2):
+                for bar in (self.progress, self.progress2, self.progress3):
                     bar.set_fraction(fraction)
 
         # --- state shown to the player -------------------------------------------------
         def set_state(self, name: str, text: str):
-            for c in ("ready", "running", "preloading", "bad"):
-                self.state_dot.remove_css_class(c)
-            self.state_dot.add_css_class(name)
-            self.state_label.set_label(text)
+            for dot in self.dots:
+                for c in ("ready", "running", "preloading", "bad"):
+                    dot.remove_css_class(c)
+                dot.add_css_class(name)
+            for label in self.state_labels:
+                label.set_label(text)
 
         def stop_pulse(self, hide=True):
             if self.pulse_id:
                 GLib.source_remove(self.pulse_id)
                 self.pulse_id = 0
             if hide:
-                for bar in (self.progress, self.progress2):
+                for bar in (self.progress, self.progress2, self.progress3):
                     bar.set_visible(False)
 
         def update_background(self):
@@ -1132,6 +1202,7 @@ def run_gui() -> None:
             self.cfg["extra_sets"] = buf.get_text(buf.get_start_iter(), buf.get_end_iter(), False)
             self.cfg["preload_first"] = self.preload_first.get_active()
             self.cfg["skip_intro"] = self.skip_intro.get_active()
+            self.cfg["layout"] = LAYOUTS[self.layout_row.get_selected()][0]
             return self.cfg
 
         def on_row(self, drop, _pspec, key):
@@ -1156,15 +1227,16 @@ def run_gui() -> None:
             settings, why = optimised_settings(self.hw, self.streamline)
             cfg.update(settings)
             self.apply(cfg)
-            text = "\n".join(["This machine: " + describe_hardware(self.hw)] + why)
-            self.hw_label.set_label(text)
+            self.hw_label.set_subtitle("\n".join(["This machine: " + describe_hardware(self.hw)] + why))
             self.status.set_label("Optimised Settings selected for this machine (Save or Play to keep them).")
+            self.toast("Optimised Settings selected. Save or Play to keep them.")
 
         def on_save(self, _b):
             save_config(self.collect())
             path = write_settings(self.cfg)
             self.update_background()
             self.status.set_label(f"Saved. Settings file: {path}")
+            self.toast("Saved")
 
         # --- running ---------------------------------------------------------------------
         def on_launch(self, _b):
@@ -1191,6 +1263,7 @@ def run_gui() -> None:
                 self.set_state("preloading", "Preloading")
                 self.show_progress(None, "Starting the preload… (Stop keeps what is done)")
             self.mode, self.began = mode, time.monotonic()
+            self.show_running(True)
             self.proc = start_and_watch(cmd, env, lambda l: GLib.idle_add(self.on_line, l),
                                         lambda c: GLib.idle_add(self.on_exit, c))
 
@@ -1218,6 +1291,7 @@ def run_gui() -> None:
             if self.mode == "preload" and code == 0 and not self.recorded:
                 self.record_preload((time.monotonic() - self.began) / 60)
             self.mode, self.recorded = None, False
+            self.show_running(False)
             for b in self.run_btns:
                 b.set_sensitive(True)
             self.status.set_label(f"Ended (exit {code}).")
@@ -1232,8 +1306,11 @@ def run_gui() -> None:
             subprocess.run([self.cfg["wineserver"], "-k"], env={**os.environ, "WINEPREFIX": self.cfg["prefix"]},
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             self.status.set_label("Stopped.")
+            if not self.proc:  # nothing of ours to wait for (a game started elsewhere): back to Play now
+                self.show_running(False)
+                self.set_state("ready", "Ready")
 
-    app = Gtk.Application(application_id="dev.protonida.NextLauncher")
+    app = Adw.Application(application_id="dev.protonida.NextLauncher")
     app.connect("activate", lambda a: Window(a).present())
     app.run([sys.argv[0]])
 
@@ -1242,7 +1319,6 @@ def check_style() -> int:
     """`--check-style`: fails if the stylesheet has a number or colour that STYLE does not hold, so the look cannot drift."""
     css = build_css()
     known = {str(v) for v in STYLE.values() if isinstance(v, (int, float))}
-    known.add(str(STYLE["h_lg"] + STYLE["s8"]))
     bad = [m for m in re.findall(r"(?<![\w.#])(\d+(?:\.\d+)?)px", css) if m not in known]
     colours = {v.lower() for v in STYLE.values() if isinstance(v, str)}
     bad += [m for m in re.findall(r"#[0-9a-fA-F]{3,8}\b|rgba?\([^)]*\)", css) if m.lower() not in colours]

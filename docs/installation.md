@@ -28,7 +28,7 @@ Also needed:
 
 ```bash
 sudo dnf install wine winetricks git meson ninja-build clang lld glslang \
-    python3-gobject gtk4 rpm-build dnf-plugins-core curl unzip
+    python3-gobject gtk4 libadwaita rpm-build dnf-plugins-core curl unzip
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh   # Rust, if you do not have it
 ```
 
