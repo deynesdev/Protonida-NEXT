@@ -5172,6 +5172,24 @@ static RELAY_STATS: [std::sync::atomic::AtomicU64; 5] = [const { std::sync::atom
 /// the start.
 static RELAY_IDLE_WAITS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+/// `VICTORY_RELAY_TO_SIGNAL=1` (off by default): the relay lands the flights
+/// it may land only up to the first fence signal among them, then tells it,
+/// and lands the rest in a next round. Without it a signal behind the first
+/// flight of a batch waits for every flight of the batch to be merged. The
+/// title's thread spins on such a fence's value in memory (LINUX-NVIDIA-VI,
+/// runs 183-185: told a median 1.1 ms, p90 5.6 ms after the card was done),
+/// so no waiter of ours shows the wait (a test for one, as the unmerged
+/// `VICTORY_RELAY_STEP` patch has, does not see it).
+fn relay_to_signal() -> bool {
+    crate::asked_for!("VICTORY_RELAY_TO_SIGNAL")
+}
+
+/// Of the first `n` items of a line whose fence signals `signals` marks, how
+/// many to land now: up to and with the first signal, or all `n`.
+fn to_first_signal(signals: &[bool], n: usize) -> usize {
+    signals.iter().take(n).position(|&s| s).map_or(n, |i| i + 1)
+}
+
 /// Of the line's things in order (a flight: the value signalled on the
 /// host's fence behind it; a write or a signal behind a flight: `None`):
 /// how many, from the front, can be landed when the card has reached
@@ -5266,6 +5284,16 @@ fn flagged_in_range(fetched: &[(usize, u32)], copy: usize, first: u32, pieces: u
 
 #[cfg(test)]
 mod relay_tests {
+    #[test]
+    fn lands_up_to_the_first_signal() {
+        use super::to_first_signal;
+        assert_eq!(to_first_signal(&[false, true, false, true], 4), 2);
+        assert_eq!(to_first_signal(&[true, false], 2), 1);
+        assert_eq!(to_first_signal(&[false, false, true], 2), 2);
+        assert_eq!(to_first_signal(&[false, false], 2), 2);
+        assert_eq!(to_first_signal(&[], 0), 0);
+    }
+
     use super::{CaptureRing, flagged_pieces, landable};
 
     /// Two flights and what follows each: nothing of the second lands
@@ -7335,7 +7363,11 @@ fn relay_worker() {
                 if completed == u64::MAX {
                     break Err(u64::MAX);
                 }
-                let n = landable(&fences, completed);
+                let mut n = landable(&fences, completed);
+                if relay_to_signal() {
+                    let signals: Vec<bool> = line.line.iter().map(|l| matches!(l, Late::Signal(..))).collect();
+                    n = to_first_signal(&signals, n);
+                }
                 if n == 0 {
                     // The first thing is a flight the card has not run.
                     break Err(fences[0].unwrap_or(0));
