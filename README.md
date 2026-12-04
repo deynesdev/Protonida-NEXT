@@ -188,6 +188,20 @@ Negative results matter as much as wins. Tried, measured and left out: barrier n
 - [ ] Reach a steady 30 fps (see above).
 - [ ] **PlayStation button icons** (✕ ○ □ △) instead of Xbox prompts, by redrawing the title's icon movie.
 
+**Next leads for 30 fps (from other builds, 2026-12-04).** Ideas taken from other public builds of the same title (the [BuildWatch](https://buildwatch.online/) and [PortWatch Lab](https://portwatch-vi.xyz/lab/) lists) that are not in this tree and not on the tried list above. They are in the order to try them: cheapest and best-evidenced first. Every number below is the other build's own, on other hardware and mostly on Windows; none is measured here yet. A lead is kept only with a measured gain on the reference laptop.
+
+1. [ ] **512 title lists in flight before waiting for the card** (`VICTORY_LATE_WAIT_LISTS=512`; the default is 256). Project Echidna: preparing 37.1 → 33.9 ms, same RAM. A setting only. *Confidence: medium.*
+2. [x] ~~**Title processor numbers mapped core by core.**~~ Checked 2026-12-04, does not apply on the reference laptop: its `thread_siblings_list` reads `0-1` (a core's two threads side by side, as on Windows). Source: LINUX-NVIDIA-VI, where Linux put a core's second thread after all the first ones. Worth checking on other CPUs: `/sys/devices/system/cpu/cpu0/topology/thread_siblings_list` reading `0,N` means it applies.
+3. [ ] **A faster front pass** (`VICTORY_FRONT_FAST`): long copies claimed first, longest first, the rest in blocks counted once a claim. VIvidia: 49.5 → 37.3 ms a frame together with two changes this tree already has; its own share unknown. *Confidence: medium-low.*
+4. [ ] **Signal the title's fence once the bytes behind it have landed, and cut the guard work in the landing merge.** LINUX-NVIDIA-VI: the title's thread spins on a fence the relay sets only after a whole landing (median 1.1 ms, p90 5.6 ms after the card is done); 13-24 ms of thread time a frame opening and noting write-watch guards. Builds on `VICTORY_RELAY_STEP`. *Confidence: medium-low.*
+5. [ ] **Card-owned buffer pieces, brought back on a CPU read fault** (the audit's route E / U2). VIvidia (`VICTORY_GPU_RESIDENT`): 374 compares and ~27 MB of refreshes a frame skipped on an RTX 4090; frames 37-41 → 34-39 ms with a texture setting changed too. Faults cost more under Wine. The largest piece of work here. *Confidence: medium.*
+6. [ ] **Audio off the title's threads**: Opus decoding and reverb convolution on workers of their own (ReVIctory `VICTORY_APU_ASYNC`, `VICTORY_DSP_ASYNC`); `apu.rs` decodes in the calling thread. Helps only if those calls sit on the frame's chain: time them first. *Confidence: low-medium.*
+7. [ ] **`VKD3D_CONFIG=no_descriptor_heap` as a speed A/B.** LINUX-NVIDIA-VI's best Linux NVIDIA run used it; here it was only checked as a crash fix ("no measurable drop"). One Xid 109 seen with it there. *Confidence: low.*
+8. [ ] **Merge the title's split `ExecuteCommandListsX` batches** (VIctory-Hydra, a code patch for v1.0.2.1): fewer submissions, each walking its steps five or six times (audit 4.3). `VICTORY_JOIN_PARTS` covers part of it. No number given. *Confidence: low.*
+9. [ ] **Leave the card-only ray-tracing aliasing pool (~2.2 GB) out of the CPU write watch** (VIctory-Hydra `VICTORY_EXP_GPU_ONLY`). Matters only if it is still watched with ray tracing off. No number given. *Confidence: low.*
+
+Not repeated here because this tree already has them: retired objects dropped aside, `VICTORY_PLANE_SAME`, `VICTORY_WC_NO_BACK`, `VICTORY_GPU_RO_SKIP`, the section window and `MAP_LEAN`, in-place reading and soft views, file-backed pages, residency priority, `VICTORY_JOIN_PARTS`. VIctory-xmem's speed comes from a patched AMD driver (RADV) and has no NVIDIA counterpart beyond the placed memory map already tried.
+
 **Done**
 - [x] The title's own x86-64 code runs natively under Wine, with D3D12 on Vulkan through `vkd3d-proton`.
 - [x] A patched `wineserver` that indexes the title's ~29,000 memory views (CPU prep from ~950 ms to ~74 ms per frame).
