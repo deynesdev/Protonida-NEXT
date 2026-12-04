@@ -5185,6 +5185,67 @@ fn landable(line: &[Option<u64>], completed: u64) -> usize {
     line.iter().position(|f| f.is_some_and(|f| f > completed)).unwrap_or(line.len())
 }
 
+/// `VICTORY_RELAY_STEP=1` (off by default): while a thread waits for
+/// landings ([`RELAY_WAITERS`]), the thread that lands flights takes them
+/// one at a time and not every landable one in one batch.
+///
+/// Why: the relay rebuilds the line's written ranges and tells
+/// [`LINE_LANDED`] only after a whole batch (`Host::relay_land`), so a
+/// submission waiting for the first flight of a batch of three waited for
+/// all three copy-backs (audit, 4.2 and candidate 4 of 4.3). Landed one by
+/// one, the waiter goes on preparing the next submission as soon as what it
+/// reads has landed, and the later flights' copy-back runs beside that
+/// preparing instead of ahead of it.
+///
+/// What it costs (*a guess, not measured*): one fetch of card copies' pieces
+/// per flight instead of per batch, so more round trips on the copy queue
+/// while someone waits; and the relay's own fixed cost per landing. With no
+/// waiter nothing changes.
+fn relay_step() -> bool {
+    crate::asked_for!("VICTORY_RELAY_STEP")
+}
+
+/// Threads in [`relay_wait`], [`sender_wait`] or the fills beside
+/// ([`relay_step`]).
+static RELAY_WAITERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Batches the relay cut short for a waiter ([`relay_step`]), and the
+/// flights left for the next one.
+static RELAY_STEPPED: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+
+/// Counts a thread as waiting for landings while it lives.
+struct Waiter;
+
+impl Waiter {
+    fn new() -> Self {
+        RELAY_WAITERS.fetch_add(1, Ordering::AcqRel);
+        Waiter
+    }
+}
+
+impl Drop for Waiter {
+    fn drop(&mut self) {
+        RELAY_WAITERS.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// Of the first `n` things of the line (as [`landable`]): how many make up
+/// the first flight, with what follows it up to the next flight (its
+/// writes and signals, which never land before it). Things ahead of the
+/// first flight go with it.
+fn first_flight(line: &[Option<u64>], n: usize) -> usize {
+    let mut seen = false;
+    for (i, f) in line[..n.min(line.len())].iter().enumerate() {
+        if f.is_some() {
+            if seen {
+                return i;
+            }
+            seen = true;
+        }
+    }
+    n.min(line.len())
+}
+
 /// For one plan of copies in the card's memory, with [`relay`]: `flags`
 /// holds, for every piece of every range of the plan, the copy, the
 /// piece's number in the copy and whether the compare flagged it there (or
@@ -5266,7 +5327,7 @@ fn flagged_in_range(fetched: &[(usize, u32)], copy: usize, first: u32, pieces: u
 
 #[cfg(test)]
 mod relay_tests {
-    use super::{CaptureRing, flagged_pieces, landable};
+    use super::{CaptureRing, first_flight, flagged_pieces, landable};
 
     /// Two flights and what follows each: nothing of the second lands
     /// before the card has run it, and nothing behind a flight lands
@@ -5287,6 +5348,23 @@ mod relay_tests {
         // After the first three landed, the rest when its turn comes.
         assert_eq!(landable(&line[3..], 5), 0);
         assert_eq!(landable(&line[3..], 6), 2);
+    }
+
+    /// For a waiter ([`super::relay_step`]): the first flight with what
+    /// follows it, never a part of it, and never past what is landable.
+    #[test]
+    fn a_waiter_gets_the_first_flight_alone() {
+        let line = [Some(5), None, None, Some(6), None];
+        assert_eq!(first_flight(&line, 5), 3);
+        assert_eq!(first_flight(&line, 3), 3);
+        assert_eq!(first_flight(&line, 0), 0);
+        // Signals ahead of the first flight go with it.
+        assert_eq!(first_flight(&[None, Some(5), None, Some(6)], 4), 3);
+        // No flight at all, or one: everything landable.
+        assert_eq!(first_flight(&[None, None], 2), 2);
+        assert_eq!(first_flight(&[Some(5), None], 2), 2);
+        assert_eq!(first_flight(&[Some(5), Some(6), Some(7)], 3), 1);
+        assert_eq!(first_flight(&[], 0), 0);
     }
 
     /// The capture's slots are held in runs, oldest first: what is free is
@@ -7041,6 +7119,7 @@ fn relay_wait(why: usize, done: impl Fn(&Line) -> bool) {
     LATE_STATS[why].fetch_add(1, Ordering::Relaxed);
     let was_working = working(false);
     let waiting = std::time::Instant::now();
+    let _waiter = Waiter::new();
     let _waiting = crate::timeline::span(match why {
         WHY_SYNC => "waiting for landings: everything (a present, the sweep)",
         WHY_VALUE => "waiting for landings: a memory value",
@@ -7167,6 +7246,7 @@ mod beside {
     fn made(fence: &ID3D12Fence, job: Job) {
         let waiting = std::time::Instant::now();
         let mut line = line();
+        let _waiter = Waiter::new();
         while job.fills.iter().any(|&(_, src, len)| read_blocked(&line.written, src, len)) {
             line = LINE_LANDED.wait(line).unwrap_or_else(|e| e.into_inner());
         }
@@ -7265,6 +7345,7 @@ fn sender_wait(done: impl Fn(&Line) -> bool) {
         return;
     }
     let _waiting = crate::timeline::span("waiting for landings: lists in the air");
+    let _waiter = Waiter::new();
     while !done(&line) {
         line = LINE_LANDED.wait(line).unwrap_or_else(|e| e.into_inner());
     }
@@ -7335,10 +7416,20 @@ fn relay_worker() {
                 if completed == u64::MAX {
                     break Err(u64::MAX);
                 }
-                let n = landable(&fences, completed);
+                let mut n = landable(&fences, completed);
                 if n == 0 {
                     // The first thing is a flight the card has not run.
                     break Err(fences[0].unwrap_or(0));
+                }
+                // Someone waits: one flight now, the rest next time round,
+                // so the waiter is told as soon as the first has landed.
+                if relay_step() && RELAY_WAITERS.load(Ordering::Acquire) > 0 {
+                    let first = first_flight(&fences, n);
+                    if first < n {
+                        RELAY_STEPPED[0].fetch_add(1, Ordering::Relaxed);
+                        RELAY_STEPPED[1].fetch_add(fences[first..n].iter().filter(|f| f.is_some()).count() as u64, Ordering::Relaxed);
+                        n = first;
+                    }
                 }
                 line.settling = true;
                 let items: Vec<Late> = line.line.drain(..n).collect();
@@ -7595,6 +7686,15 @@ fn late_line(frames: f64) {
             r[3] / 1000.0,
             r[4] / 1000.0,
         );
+        if relay_step() {
+            let t: Vec<f64> = RELAY_STEPPED.iter().map(|r| r.swap(0, Ordering::Relaxed) as f64 / frames).collect();
+            tracing::info!(
+                "landings cut to one flight for a waiter per frame (VICTORY_RELAY_STEP=1): {:.1}, leaving {:.1} flights to land \
+                 beside the waiter's preparing",
+                t[0],
+                t[1],
+            );
+        }
         let idle = RELAY_IDLE_WAITS.load(Ordering::Relaxed);
         if idle > 0 {
             tracing::info!("waits for landings given up with nothing left to land: {idle} since the start");
