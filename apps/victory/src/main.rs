@@ -766,7 +766,7 @@ fn main() -> Result<()> {
             victory_hle::runtime::set_title_args(title_args);
             // MFG Unlocker named by a launcher (`VICTORY_MFG_UNLOCKER_DLL`),
             // loaded as `play` loads it: before the device and Streamline.
-            // MFG Unlocker when the F1 menu (or victory-settings.txt) turned it on: `victory play`
+            // MFG Unlocker when the F1 menu (or sandbar-settings.txt) turned it on: `victory play`
             // names the DLL itself in `VICTORY_MFG_UNLOCKER_DLL`, while this path — direct
             // `victory run` starts — only ever set `VICTORY_MFG_UNLOCKER=1`, so the mod was on
             // in the settings and never loaded in the game. Only a start that runs the title

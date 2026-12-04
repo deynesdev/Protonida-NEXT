@@ -13,7 +13,7 @@
 //! navigate, A to select, and B to go back.
 //!
 //! The settings are read once at start, so a change is saved at once (as well as by the save
-//! lines) to the file `VICTORY_MENU_FILE` names (`victory-settings.txt`, applied at every
+//! lines) to the file `VICTORY_MENU_FILE` names (`sandbar-settings.txt`, applied at every
 //! start) and takes effect at the next start. The `VICTORY_MENU_...` settings are the launcher's
 //! own choices (DLSS mode, frame generation, frame rate, console, picture size), which it
 //! turns into the layer's switches; the others are the switches themselves.
