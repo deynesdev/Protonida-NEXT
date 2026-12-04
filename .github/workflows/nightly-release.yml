@@ -87,7 +87,9 @@ jobs:
           curl -fsSL --retry 3 "$LLVM_MINGW_URL" | tar -xJ -C "$RUNNER_TEMP/tc"
           echo "$RUNNER_TEMP/tc/$LLVM_MINGW/bin" >>"$GITHUB_PATH"
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/dxc.zip" "$DXC_URL"
-          unzip -q -o "$RUNNER_TEMP/dxc.zip" 'bin/x64/dxcompiler.dll' 'bin/x64/dxil.dll' -d "$RUNNER_TEMP/dxc"
+          # The zip stores Windows paths (bin\\x64\\...): unzip warns and exits 1, so check the files instead.
+          unzip -q -o -j "$RUNNER_TEMP/dxc.zip" '*x64*dxcompiler.dll' '*x64*dxil.dll' -d "$RUNNER_TEMP/dxc" || true
+          test -s "$RUNNER_TEMP/dxc/dxcompiler.dll" && test -s "$RUNNER_TEMP/dxc/dxil.dll"
 
       - uses: Swatinem/rust-cache@v2
         if: steps.plan.outputs.build == 'true'
@@ -109,7 +111,7 @@ jobs:
           dir="$RUNNER_TEMP/$name"
           mkdir -p "$dir"
           cp "target/$TARGET/release/victory.exe" "$dir/"
-          cp "$RUNNER_TEMP/dxc/bin/x64/dxcompiler.dll" "$RUNNER_TEMP/dxc/bin/x64/dxil.dll" "$dir/"
+          cp "$RUNNER_TEMP/dxc/dxcompiler.dll" "$RUNNER_TEMP/dxc/dxil.dll" "$dir/"
           cp "$RUNNER_TEMP/tc/$LLVM_MINGW/x86_64-w64-mingw32/bin/libunwind.dll" "$dir/"
           # The same files a vX.Y.Z release carries besides the binaries (nothing from the game).
           cp --parents LICENSE README.md packaging/protonida-next.desktop native/wineserver/index-views-by-address.patch \
