@@ -10902,11 +10902,13 @@ impl Host {
         // What flights in the air may write.
         let air = line().written.clone();
         next("submit: refreshes ahead of writes");
+        let steps = StepsSplit::begin();
         if refresh_front() {
             batch.refresh_front(runs, &parts);
         } else if ahead_of_writes() {
             batch.refresh_ahead(runs, |list, i| own.as_ref().is_some_and(|own| own.takes(list, i)));
         }
+        steps.part(0);
         next("submit: the lists' steps");
         batch.forwards = place::forwards(&air, runs);
         let mut pending_preludes: Vec<(usize, PreludeJob)> = Vec::new();
@@ -10927,6 +10929,7 @@ impl Host {
                 pending_preludes.push((run_idx, PreludeJob { list: *list, plan }));
             }
         }
+        steps.part(1);
         // The arena mirrored on the card (`VICTORY_ARENA_MIRROR=1`): its new
         // tiles mapped, and what its writers told up to now copied into it by
         // a list of its own that runs first, ahead of the first list's
@@ -10941,6 +10944,7 @@ impl Host {
         // (`crate::arena::mirror`'s `land_backs`).
         let (mut pool_before, pool_after) = arena_uploads::pool_back(self, runs, this_submission);
         crate::arena::mirror::timed(1, timed);
+        steps.part(2);
         let recorded = record_preludes(&pending_preludes);
         let mut recorded_iter = pending_preludes.into_iter().zip(recorded).peekable();
         for (run_idx, list) in runs.iter().enumerate() {
@@ -10963,10 +10967,13 @@ impl Host {
         if let Some(after) = pool_after {
             lists.push(Some(after));
         }
+        steps.part(3);
         batch.fill();
+        steps.part(4);
         next("submit: the last refreshes");
         batch.flush();
         crate::watch::ask_once_end();
+        steps.part(5);
         split.part(2);
         next("submit: snapshots");
         // The snapshots of the ranges shaders may write, if they were left
@@ -14014,6 +14021,52 @@ impl Split {
     }
 }
 
+/// "The lists' steps" ([`SPLIT`]`[2]`) cut into its parts, in every build:
+/// nanoseconds of each part (0..6), then of each the refreshes and copies
+/// ([`SPLIT`]`[6]` and `[7]`) done inside it (6..12). The parts: refreshes
+/// in front of the lists, walking the lists' steps, the arena's and the
+/// pool's mirrors, the preludes and lists put in order, the fill, the last
+/// flush.
+static STEPS: [std::sync::atomic::AtomicU64; 12] = [const { std::sync::atomic::AtomicU64::new(0) }; 12];
+
+/// Counts into [`STEPS`] on the submitting thread.
+struct StepsSplit {
+    at: std::cell::Cell<std::time::Instant>,
+    inner: std::cell::Cell<u64>,
+}
+
+impl StepsSplit {
+    fn inner_now() -> u64 {
+        SPLIT[6].load(Ordering::Relaxed) + SPLIT[7].load(Ordering::Relaxed)
+    }
+
+    fn begin() -> StepsSplit {
+        StepsSplit { at: std::cell::Cell::new(std::time::Instant::now()), inner: std::cell::Cell::new(Self::inner_now()) }
+    }
+
+    /// What came since the last part was part `i`.
+    fn part(&self, i: usize) {
+        let now = std::time::Instant::now();
+        let inner = Self::inner_now();
+        STEPS[i].fetch_add((now - self.at.replace(now)).as_nanos() as u64, Ordering::Relaxed);
+        STEPS[6 + i].fetch_add(inner.saturating_sub(self.inner.replace(inner)), Ordering::Relaxed);
+    }
+}
+
+/// [`STEPS`], for the frame-rate line.
+fn steps_split_line(frames: f64) {
+    let ms: [f64; 12] = std::array::from_fn(|i| STEPS[i].swap(0, Ordering::Relaxed) as f64 / 1e6 / frames);
+    if ms.iter().all(|&v| v <= 0.0) {
+        return;
+    }
+    tracing::info!(
+        "the lists' steps per frame (ms, of it refreshes and copies): {:.1} ({:.1}) refreshes in front of the lists, {:.1} ({:.1}) \
+         walking the lists' steps, {:.1} ({:.1}) the arena's and pool's mirrors, {:.1} ({:.1}) preludes and lists put in order, \
+         {:.1} ({:.1}) the fill, {:.1} ({:.1}) the last flush",
+        ms[0], ms[6], ms[1], ms[7], ms[2], ms[8], ms[3], ms[9], ms[4], ms[10], ms[5], ms[11],
+    );
+}
+
 /// The split of the submitting thread's work, per frame, for the frame-rate
 /// line, in every build: what its submissions spent where (the parts add up
 /// to the first number; refreshes and copies are inside the lists' steps),
@@ -17028,6 +17081,7 @@ impl Meter {
         spans::line(frames);
         crate::shadow::back_line(frames);
         submit_split_line(frames);
+        steps_split_line(frames);
         fresh_open_line(frames);
         crate::arena::mirror::line(frames);
         land_diff::line(frames);
