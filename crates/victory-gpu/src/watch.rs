@@ -4325,6 +4325,22 @@ fn open(g: &mut Guards, start: usize, end: usize) -> usize {
 }
 
 /// Gives write access back to `blocks`, guarded ones.
+/// Whether guarded blocks that follow each other are given write access back
+/// by one change of protection (`VICTORY_UNGUARD_RUNS=0`: one change a block,
+/// as before). A run that is not of one view fails and changes nothing, and
+/// is then done block by block. As a run's change reports the first block's
+/// old protection only, a first block that was other memory's (code's, say)
+/// is put back as it was; the blocks behind it in a run are taken to be ours.
+/// (From eikkapine/jaxe, GPL-3.0.)
+fn unguard_runs() -> bool {
+    crate::toggled!("VICTORY_UNGUARD_RUNS")
+}
+
+/// Runs opened by one change: `[0]` done, `[1]` refused (done block by block).
+/// Never reset; the frame line reads them.
+pub(crate) static UNGUARD_RUN_COUNT: [std::sync::atomic::AtomicU64; 2] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+
 fn unguard(g: &mut Guards, blocks: &[usize]) {
     use windows_sys::Win32::System::Memory::{PAGE_READONLY, PAGE_READWRITE, VirtualProtect};
     #[cfg(feature = "diagnostics")]
@@ -4347,7 +4363,7 @@ fn unguard(g: &mut Guards, blocks: &[usize]) {
             need_vp.push(block);
         }
     }
-    for block in need_vp {
+    let one = |block: usize| {
         let mut old = 0;
         // SAFETY: a block we made read-only.
         unsafe {
@@ -4360,6 +4376,52 @@ fn unguard(g: &mut Guards, blocks: &[usize]) {
             }
         }
         PROTECTED.clear(block);
+    };
+    if need_vp.len() < 2 || !unguard_runs() {
+        need_vp.iter().copied().for_each(one);
+    } else {
+        need_vp.sort_unstable();
+        need_vp.dedup();
+        let mut i = 0;
+        while i < need_vp.len() {
+            let from = need_vp[i];
+            let mut k = i + 1;
+            while k < need_vp.len() && need_vp[k] == need_vp[k - 1] + 1 {
+                k += 1;
+            }
+            let to = need_vp[k - 1] + 1;
+            i = k;
+            if to - from == 1 {
+                one(from);
+                continue;
+            }
+            let mut old = 0;
+            // SAFETY: blocks we made read-only.
+            let done = unsafe {
+                VirtualProtect((from * BLOCK) as *const _, (to - from) * BLOCK, PAGE_READWRITE, &mut old)
+            } != 0;
+            let seen = UNGUARD_RUN_COUNT[usize::from(!done)].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if seen % 5000 == 0 {
+                tracing::info!(
+                    "unguard runs (VICTORY_UNGUARD_RUNS): {} opened by one change, {} refused (last run {} blocks)",
+                    UNGUARD_RUN_COUNT[0].load(std::sync::atomic::Ordering::Relaxed),
+                    UNGUARD_RUN_COUNT[1].load(std::sync::atomic::Ordering::Relaxed),
+                    to - from
+                );
+            }
+            if !done {
+                // Not of one view, or not all there: each for itself (the
+                // failed change changed nothing).
+                (from..to).for_each(one);
+                continue;
+            }
+            if !matches!(old, PAGE_READONLY | PAGE_READWRITE) {
+                // The first is other memory's, and keeps its protection.
+                // SAFETY: as it was.
+                unsafe { VirtualProtect((from * BLOCK) as *const _, BLOCK, old, &mut old) };
+            }
+            (from..to).for_each(|block| PROTECTED.clear(block));
+        }
     }
     #[cfg(feature = "diagnostics")]
     if !blocks.is_empty() {
@@ -5463,6 +5525,45 @@ pub(crate) fn install() {
 
 /// Whether `at` is committed read-write memory now.
 fn writable(at: usize) -> bool {
+    use windows_sys::Win32::System::Memory::PAGE_READWRITE;
+    if page_ask()
+        && let Some(protection) = page_protection(at)
+    {
+        return protection == PAGE_READWRITE;
+    }
+    writable_region(at)
+}
+
+/// Whether a fault asks Windows about its one page before it asks about the
+/// region around it (`VICTORY_PAGE_ASK=0`: the region only, as before).
+/// `VirtualQuery` walks to the end of the run of alike pages with the address
+/// space held against every change of protection; `QueryWorkingSetEx` says
+/// what one page is and walks nothing. (From eikkapine/jaxe, GPL-3.0.)
+fn page_ask() -> bool {
+    crate::toggled!("VICTORY_PAGE_ASK")
+}
+
+/// The protection of the one page `at` lies in where Windows has it in memory;
+/// `None` when it is not (never touched, trimmed, reserved, free) or Windows
+/// would not say: the region says then.
+fn page_protection(at: usize) -> Option<u32> {
+    use windows_sys::Win32::System::ProcessStatus::{K32QueryWorkingSetEx, PSAPI_WORKING_SET_EX_INFORMATION};
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+    // SAFETY: plain data, the address asked about in it.
+    let mut info: PSAPI_WORKING_SET_EX_INFORMATION = unsafe { std::mem::zeroed() };
+    info.VirtualAddress = at as *mut _;
+    // SAFETY: our own process; one record of that size.
+    let ok = unsafe {
+        K32QueryWorkingSetEx(GetCurrentProcess(), std::ptr::from_mut(&mut info).cast(), size_of_val(&info) as u32)
+    } != 0;
+    // SAFETY: every form of the answer is these bits.
+    let flags = unsafe { info.VirtualAttributes.Flags };
+    // Bit 0: in memory; bits 4 to 14: its protection.
+    (ok && flags & 1 != 0).then_some(((flags >> 4) & 0x7ff) as u32)
+}
+
+/// [`writable`], by the region `at` lies in.
+fn writable_region(at: usize) -> bool {
     use windows_sys::Win32::System::Memory::{
         MEM_COMMIT, MEMORY_BASIC_INFORMATION, PAGE_READWRITE, VirtualQuery,
     };
