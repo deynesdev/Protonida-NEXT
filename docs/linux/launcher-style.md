@@ -1,6 +1,6 @@
 # Launcher style
 
-The launcher is a GNOME app made with **libadwaita** (1.4 or newer, through PyGObject): a rounded Adwaita window, pages as tabs (or a sidebar), boxed lists, pill buttons and toasts. It opens on a **home screen**: the retrowave scene fills the window and fades in, a thin frame draws itself around it, then the name, Play and Customize rise into place. Customize (or the home button to go back) switches to the pages. It follows the system's light or dark style, accent colour and high contrast, because almost every colour and size comes from Adwaita itself.
+The launcher is a GNOME app made with **libadwaita** (1.4 or newer, through PyGObject): a rounded Adwaita window, pages as tabs (or a sidebar), boxed lists, pill buttons and toasts. It opens on a **home screen**: the retrowave scene fills the window and fades up from black, the window's own border and shadow fade in, then the name, Play and Customize rise into place. Customize (or the home button to go back) switches to the pages. It follows the system's light or dark style, accent colour and high contrast, because almost every colour and size comes from Adwaita itself.
 
 The few looks Adwaita does not give live in one table, `STYLE` in `scripts/protonida-launcher.py`, and `build_css()` makes the launcher's small stylesheet from it. `python3 scripts/protonida-launcher.py --check-style` fails if that stylesheet holds any pixel size or colour that `STYLE` does not, so run it before every launcher change.
 
@@ -15,9 +15,8 @@ The few looks Adwaita does not give live in one table, `STYLE` in `scripts/proto
 
 | Token | Value | Used for |
 | --- | --- | --- |
-| `r_card` | 12 | the home screen's frame (Adwaita's card radius) |
-| `frame_inset`, `w_line`, `frame`, `frame_off` | 12, 1, white at 28 % | the frame around the scene, and its colour before it appears |
-| `t_scene`, `d_frame`/`t_frame`, `d_ui`/`t_ui`, `rise` | 900 ms; 500 + 700 ms; 1000 + 650 ms; 24 | the opening: scene fade, then frame, then the name and buttons rising 24 px (CSS transitions, `.home.shown`) |
+| `black`, `frame_off` | black, clear | what the scene fades up from; the window's border while it is held back (`window.opening`) |
+| `t_scene`, `d_frame`/`t_frame`, `d_ui`/`t_ui`, `rise` | 900 ms; 500 + 700 ms; 1000 + 650 ms; 24 | the opening: scene fade, then the window's border and shadow, then the name and buttons rising 24 px (CSS transitions, `.home.shown`) |
 | `home_pad`, `status_on_scene` | 48, white at 78 % | the home screen's padding and its status line |
 | `hero`, `font_hero`, `track_hero` | 60, Montserrat then Cantarell, 2 | the big name PROTONIDA on the home screen |
 | `tag`, `track_wide` | 12, 1.6 | the line above the name |

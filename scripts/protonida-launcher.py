@@ -37,8 +37,8 @@ LAYOUTS = [("tabs", "Tabs across the top"), ("sidebar", "Sidebar (like GNOME Set
 # (build_css); everything else is stock Adwaita: its colours, rounded window, header bar, boxed lists and pill buttons.
 # docs/linux/launcher-style.md describes the same table. Change a look here, nowhere else.
 STYLE = {
-    # Adwaita's card radius (the home screen's frame), fully round (the state dot).
-    "r_card": 12, "r_round": 999,
+    # Fully round (the state dot).
+    "r_round": 999,
     # Spacing, Adwaita's 6 px grid.
     "s6": 6, "s12": 12, "s18": 18, "s24": 24, "s36": 36,
     # The name on the home screen, the line above it, the state dot.
@@ -47,9 +47,9 @@ STYLE = {
     "w_action": 220, "h_action": 52, "action_text": 17,
     # The sidebar listing the pages (the Sidebar layout).
     "w_sidebar": 210,
-    # Home screen: the frame drawn around the scene, the rise of the name and buttons, and how long each step of the
+    # Home screen: what the scene fades up from, the window's border and shadow before they appear, the rise of the name and buttons, and how long each step of the
     # opening takes (scene, then frame, then the rest), in ms.
-    "frame_inset": 12, "w_line": 1, "frame": "rgba(255,255,255,0.28)", "frame_off": "rgba(255,255,255,0)", "rise": 24,
+    "black": "#000000", "frame_off": "rgba(255,255,255,0)", "rise": 24,
     "t_scene": 900, "t_frame": 700, "t_ui": 650, "d_frame": 500, "d_ui": 1000,
     "home_pad": 48, "status_on_scene": "rgba(255,255,255,0.78)",
     "font_hero": "Montserrat, Cantarell, sans-serif",
@@ -513,15 +513,14 @@ button.play {{ background-image: linear-gradient(135deg, {t['play_from']}, {t['p
 button.stop {{ background-image: linear-gradient(135deg, {t['stop_from']}, {t['stop_to']}); }}
 button.play:hover, button.stop:hover {{ filter: brightness(1.1); }}
 button.play:active, button.stop:active {{ filter: brightness(0.9); }}
-.home {{ background: {t['stop_from']}; }}
+.home {{ background: {t['black']}; }}
 .home-scene {{ opacity: 0; transition: opacity {t['t_scene']}ms ease-out; }}
 .home-shade {{ background-image: linear-gradient(180deg, {t['shade_top']}, {t['shade_bottom']}); opacity: 0; transition: opacity {t['t_scene']}ms ease-out; }}
-.home-frame {{ margin: {t['frame_inset']}px; border-radius: {t['r_card']}px; border: {t['w_line']}px solid {t['frame_off']};
-               transition: border-color {t['t_frame']}ms ease-out {t['d_frame']}ms; }}
+window {{ transition: outline-color {t['t_frame']}ms ease-out, box-shadow {t['t_frame']}ms ease-out; }}
+window.opening {{ outline-color: {t['frame_off']}; box-shadow: none; }}
 .home-ui {{ opacity: 0; transform: translateY({t['rise']}px); transition: opacity {t['t_ui']}ms ease-out {t['d_ui']}ms, transform {t['t_ui']}ms ease-out {t['d_ui']}ms; }}
 .home.shown .home-scene, .home.shown .home-shade, .home.shown .home-ui {{ opacity: 1; }}
 .home.shown .home-ui {{ transform: none; }}
-.home.shown .home-frame {{ border-color: {t['frame']}; }}
 .home headerbar {{ background: transparent; box-shadow: none; color: {t['on_banner']}; }}
 .home-text {{ padding: {t['home_pad']}px; color: {t['on_banner']}; }}
 .home-status {{ color: {t['status_on_scene']}; }}
@@ -886,18 +885,17 @@ def run_gui() -> None:
                 app_view.add_top_bar(header)
             self.stack.connect("notify::visible-child-name", lambda *_: self.on_page())
 
-            # Home: the scene fills the window (or your own picture, set under Paths); on opening it fades in, then a thin
-            # frame draws itself around it, then the name and the buttons rise into place (build_css: .home.shown).
+            # Home: the scene fills the window (or your own picture, set under Paths); on opening it fades up from black, then
+            # the window's border appears, then the name and the buttons rise into place (build_css: .home.shown, window.opening).
             self.home = css_class(Gtk.Overlay(), "home")
             self.scene = css_class(Gtk.DrawingArea(hexpand=True, vexpand=True), "home-scene")
             self.scene.set_draw_func(lambda _a, cr, w, h: draw_scene(cr, w, h))
             self.picture = css_class(Gtk.Picture(hexpand=True, vexpand=True, content_fit=Gtk.ContentFit.COVER, visible=False), "home-scene")
             self.home.set_child(self.scene)
             self.home.add_overlay(self.picture)
-            for cls in ("home-shade", "home-frame"):
-                layer = css_class(Gtk.Box(), cls)
-                layer.set_can_target(False)
-                self.home.add_overlay(layer)
+            shade = css_class(Gtk.Box(), "home-shade")
+            shade.set_can_target(False)
+            self.home.add_overlay(shade)
             home_header = css_class(Adw.HeaderBar(show_title=False), "flat", "home-ui")
             home_header.pack_start(state_box(margin_start=STYLE["s12"]))
             home_bar = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.START)
@@ -1036,7 +1034,14 @@ def run_gui() -> None:
             self.stack.set_visible_child_name("start")
             self.on_page()
             self.top.set_visible_child_name("home")
-            self.connect("map", lambda *_: GLib.timeout_add(60, lambda: self.home.add_css_class("shown")))
+            # The opening: the scene fades up from black, then the window's own border and shadow (held back by
+            # .opening) fade in, then the name and buttons rise.
+            self.add_css_class("opening")
+            def opening():
+                self.home.add_css_class("shown")
+                GLib.timeout_add(STYLE["d_frame"], lambda: self.remove_css_class("opening"))
+                return False
+            self.connect("map", lambda *_: GLib.timeout_add(60, opening))
             self.refresh_cache()
             if prefix_server_running(self.cfg["prefix"]):  # a game started before this window opened can still be stopped
                 self.show_running(True)
