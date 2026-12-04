@@ -14056,14 +14056,17 @@ impl StepsSplit {
 /// [`STEPS`], for the frame-rate line.
 fn steps_split_line(frames: f64) {
     let ms: [f64; 12] = std::array::from_fn(|i| STEPS[i].swap(0, Ordering::Relaxed) as f64 / 1e6 / frames);
+    let stale: [f64; 2] = std::array::from_fn(|i| crate::shadow::STALE_PAGES[i].swap(0, Ordering::Relaxed) as f64 / frames);
     if ms.iter().all(|&v| v <= 0.0) {
         return;
     }
     tracing::info!(
         "the lists' steps per frame (ms, of it refreshes and copies): {:.1} ({:.1}) refreshes in front of the lists, {:.1} ({:.1}) \
          walking the lists' steps, {:.1} ({:.1}) the arena's and pool's mirrors, {:.1} ({:.1}) preludes and lists put in order, \
-         {:.1} ({:.1}) the fill, {:.1} ({:.1}) the last flush",
-        ms[0], ms[6], ms[1], ms[7], ms[2], ms[8], ms[3], ms[9], ms[4], ms[10], ms[5], ms[11],
+         {:.1} ({:.1}) the fill, {:.1} ({:.1}) the last flush; refreshes looked at {:.0} pages of 4 KiB in {:.0} calls \
+         (VICTORY_STALE_WRITTEN is {})",
+        ms[0], ms[6], ms[1], ms[7], ms[2], ms[8], ms[3], ms[9], ms[4], ms[10], ms[5], ms[11], stale[0], stale[1],
+        if crate::shadow::stale_written() { "on" } else { "off" },
     );
 }
 

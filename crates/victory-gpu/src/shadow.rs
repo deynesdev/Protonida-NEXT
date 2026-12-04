@@ -4592,6 +4592,17 @@ fn wc_mapped_for(size: u64) -> Option<(ID3D12Resource, *mut u8)> {
     made
 }
 
+/// Whether a refresh of a range taken whole before looks only at the pages
+/// written since ([`Shadow::copy_stale`]), not at every page of the range
+/// (`VICTORY_STALE_WRITTEN=1`).
+pub(crate) fn stale_written() -> bool {
+    crate::asked_for!("VICTORY_STALE_WRITTEN")
+}
+
+/// [`Shadow::copy_stale`]'s 4 KiB pages looked at, and its calls, since the
+/// last frame-rate line.
+pub(crate) static STALE_PAGES: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+
 /// Whether a refresh of a copy in the card's memory takes, and sends up,
 /// the dwords that title memory changed and no others
 /// (`VICTORY_SEND_CHANGED=1`; off: the 64 KiB pages written since it last
@@ -7483,14 +7494,14 @@ impl Shadow {
         // without `copy_lock`, so stamps must be published only after their bytes land.
         let mut stamp: Vec<usize> = Vec::new();
         let last = (to - 1) / PAGE;
-        for page in from / PAGE..=last {
-            let write = match writes.peek() {
-                Some(&&(p, w)) if p == page => {
-                    writes.next();
-                    w
-                }
-                _ => 0,
-            };
+        // A range taken whole before (`ranged`, the light refresh's slots
+        // and memo) is as it was in every page not written since: only the
+        // written pages can be stale, and those alone are looked at
+        // (`VICTORY_STALE_WRITTEN=1`). Else every page of the range is,
+        // which for the big heaps' copies was 1.9 million pages a frame
+        // (7.8 GB looked at, 16 MB of it copied: run series 12).
+        let written_only = ranged != 0 && stale_written();
+        let mut visit = |page: usize, write: u64| {
             let cur = self.copied[page - base].load(Ordering::Relaxed);
             let taken = cur.max(ranged);
             if ranged > ranged_slots && !(taken == 0 || write > taken) {
@@ -7521,7 +7532,42 @@ impl Shadow {
             } else if let Some((first, known)) = run.take() {
                 runs.push(((first * PAGE).max(from), (page * PAGE).min(to), known));
             }
-        }
+        };
+        let walked = if written_only {
+            let (first_page, mut next) = (from / PAGE, None::<usize>);
+            let mut n = 0u64;
+            for &(page, write) in written.iter().filter(|&&(p, _)| p >= first_page && p <= last) {
+                // A page between the last written one and this one, not
+                // written, and taken: it ends the run, as in the walk.
+                if let Some(gap) = next.filter(|&gap| gap < page) {
+                    visit(gap, 0);
+                    n += 1;
+                }
+                visit(page, write);
+                n += 1;
+                next = Some(page + 1);
+            }
+            // And the page after the last written one ends it too.
+            if let Some(gap) = next.filter(|&gap| gap <= last) {
+                visit(gap, 0);
+                n += 1;
+            }
+            n
+        } else {
+            for page in from / PAGE..=last {
+                let write = match writes.peek() {
+                    Some(&&(p, w)) if p == page => {
+                        writes.next();
+                        w
+                    }
+                    _ => 0,
+                };
+                visit(page, write);
+            }
+            (last + 1 - from / PAGE) as u64
+        };
+        STALE_PAGES[0].fetch_add(walked, Ordering::Relaxed);
+        STALE_PAGES[1].fetch_add(1, Ordering::Relaxed);
         // Cut to the range: next to it shaders may be writing the copy.
         if let Some((first, known)) = run {
             runs.push(((first * PAGE).max(from), ((last + 1) * PAGE).min(to), known));
