@@ -30,25 +30,33 @@ CONFIG = HOME / ".config" / "protonida-next" / "launcher.json"
 # Until 2026-12-04 the launcher wrote "victory-settings.txt", which nothing reads, so its settings never reached the game.
 SETTINGS_NAME = "sandbar-settings.txt"
 
-# The few looks libadwaita does not give (the Play page's banner, the big name, the state dot) come from this one table
+# Where the launcher lists its pages (Start → Misc → Layout); the first is the default.
+LAYOUTS = [("tabs", "Tabs across the top"), ("sidebar", "Sidebar (like GNOME Settings)")]
+
+# The few looks libadwaita does not give (the home screen and its opening, the big name, Play and Stop, the state dot) come from this one table
 # (build_css); everything else is stock Adwaita: its colours, rounded window, header bar, boxed lists and pill buttons.
 # docs/linux/launcher-style.md describes the same table. Change a look here, nowhere else.
 STYLE = {
-    # Banner: Adwaita's card radius, its height on the Play page.
-    "r_card": 12, "r_round": 999, "h_banner": 300,
+    # Adwaita's card radius (the home screen's frame), fully round (the state dot).
+    "r_card": 12, "r_round": 999,
     # Spacing, Adwaita's 6 px grid.
     "s6": 6, "s12": 12, "s18": 18, "s24": 24, "s36": 36,
-    # The name on the banner, the line above it, the state dot.
+    # The name on the home screen, the line above it, the state dot.
     "hero": 60, "tag": 12, "dot": 8,
     # The Play / Stop button: one size, so swapping them does not move anything.
     "w_action": 220, "h_action": 52, "action_text": 17,
-    # The sidebar listing the pages.
+    # The sidebar listing the pages (the Sidebar layout).
     "w_sidebar": 210,
+    # Home screen: the frame drawn around the scene, the rise of the name and buttons, and how long each step of the
+    # opening takes (scene, then frame, then the rest), in ms.
+    "frame_inset": 12, "w_line": 1, "frame": "rgba(255,255,255,0.28)", "frame_off": "rgba(255,255,255,0)", "rise": 24,
+    "t_scene": 900, "t_frame": 700, "t_ui": 650, "d_frame": 500, "d_ui": 1000,
+    "home_pad": 48, "status_on_scene": "rgba(255,255,255,0.78)",
     "font_hero": "Montserrat, Cantarell, sans-serif",
     "track_hero": 2, "track_wide": 1.6,
-    # Text on the banner, and the shade under it so it stays readable over any picture.
+    # Text on the scene, and the shade under it so it stays readable over any picture.
     "on_banner": "#ffffff", "shade_top": "rgba(0,0,0,0)", "shade_bottom": "rgba(0,0,0,0.62)",
-    # Play and Stop take the banner's colours: the sunset (orange to coral) and the night sky (violet).
+    # Play and Stop take the scene's colours: the sunset (orange to coral) and the night sky (violet).
     "play_from": "#ff7f2a", "play_to": "#e8407a", "stop_from": "#3b0e5e", "stop_to": "#6b1f8a", "on_action": "#ffffff",
 }
 
@@ -494,9 +502,6 @@ def build_css() -> str:
     named colours, so they follow light, dark and high contrast). docs/linux/launcher-style.md is the written form."""
     t = STYLE
     return f"""
-.banner {{ border-radius: {t['r_card']}px; }}
-.banner-shade {{ background-image: linear-gradient(180deg, {t['shade_top']}, {t['shade_bottom']}); }}
-.banner-text {{ padding: {t['s24']}px {t['s36']}px; color: {t['on_banner']}; }}
 .hero {{ font-family: {t['font_hero']}; font-size: {t['hero']}px; font-weight: 900; letter-spacing: {t['track_hero']}px; }}
 .hero-tag {{ font-size: {t['tag']}px; font-weight: 700; letter-spacing: {t['track_wide']}px; }}
 .dot {{ min-width: {t['dot']}px; min-height: {t['dot']}px; border-radius: {t['r_round']}px; background: alpha(currentColor, 0.4); }}
@@ -508,6 +513,19 @@ button.play {{ background-image: linear-gradient(135deg, {t['play_from']}, {t['p
 button.stop {{ background-image: linear-gradient(135deg, {t['stop_from']}, {t['stop_to']}); }}
 button.play:hover, button.stop:hover {{ filter: brightness(1.1); }}
 button.play:active, button.stop:active {{ filter: brightness(0.9); }}
+.home {{ background: {t['stop_from']}; }}
+.home-scene {{ opacity: 0; transition: opacity {t['t_scene']}ms ease-out; }}
+.home-shade {{ background-image: linear-gradient(180deg, {t['shade_top']}, {t['shade_bottom']}); opacity: 0; transition: opacity {t['t_scene']}ms ease-out; }}
+.home-frame {{ margin: {t['frame_inset']}px; border-radius: {t['r_card']}px; border: {t['w_line']}px solid {t['frame_off']};
+               transition: border-color {t['t_frame']}ms ease-out {t['d_frame']}ms; }}
+.home-ui {{ opacity: 0; transform: translateY({t['rise']}px); transition: opacity {t['t_ui']}ms ease-out {t['d_ui']}ms, transform {t['t_ui']}ms ease-out {t['d_ui']}ms; }}
+.home.shown .home-scene, .home.shown .home-shade, .home.shown .home-ui {{ opacity: 1; }}
+.home.shown .home-ui {{ transform: none; }}
+.home.shown .home-frame {{ border-color: {t['frame']}; }}
+.home headerbar {{ background: transparent; box-shadow: none; color: {t['on_banner']}; }}
+.home-text {{ padding: {t['home_pad']}px; color: {t['on_banner']}; }}
+.home-status {{ color: {t['status_on_scene']}; }}
+button.home-link {{ color: {t['on_banner']}; margin-top: {t['s6']}px; }}
 .log-view {{ padding: {t['s12']}px; background: transparent; }}
 """
 
@@ -748,7 +766,7 @@ def run_gui() -> None:
     except (ValueError, ImportError):
         sys.exit("The launcher needs libadwaita 1.4 or newer for PyGObject (Fedora: sudo dnf install libadwaita; "
                  "Debian/Ubuntu: sudo apt install gir1.2-adw-1).")
-    from gi.repository import Gdk, GLib, Gtk
+    from gi.repository import Gdk, GLib, GObject, Gtk
 
     def css_class(widget, *names):
         for n in names:
@@ -801,70 +819,118 @@ def run_gui() -> None:
             provider.load_from_string(build_css())
             Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 
-            # A rounded Adwaita window split like GNOME Settings: a sidebar with the pages listed top to bottom (and the
-            # launcher's state at its foot), the current page on the right, toasts over everything.
+            # Two views, cross-faded: the home screen (the retrowave scene, the name, Play and Customize) and the app (the
+            # pages: Start, Graphics, Shaders, Paths, Log), reached with Customize. The app's pages are tabs across the top
+            # by default, or a sidebar like GNOME Settings (Start → Misc → Layout, read when the launcher opens).
+            self.dots, self.state_labels, self.actions = [], [], []
+            self.top = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE, transition_duration=350)
+            self.toasts = Adw.ToastOverlay(child=self.top)
+            self.set_content(self.toasts)
             self.stack = Adw.ViewStack(vexpand=True)
-            self.sidebar = css_class(Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE, vexpand=True), "navigation-sidebar")
-            self.sidebar.connect("row-selected", lambda _l, row: row and self.stack.set_visible_child_name(row.page))
-            state = Gtk.Box(spacing=STYLE["s6"], margin_start=STYLE["s18"], margin_end=STYLE["s18"], margin_bottom=STYLE["s18"])
-            self.state_dot = css_class(Gtk.Box(valign=Gtk.Align.CENTER), "dot", "ready")
-            self.state_label = css_class(Gtk.Label(label="Ready", xalign=0), "caption-heading")
-            state.append(self.state_dot)
-            state.append(self.state_label)
-            side = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-            side.append(self.sidebar)
-            side.append(state)
-            side_view = Adw.ToolbarView(content=side)
-            side_view.add_top_bar(Adw.HeaderBar(show_end_title_buttons=False,
-                                                title_widget=Adw.WindowTitle(title="Protonida", subtitle=version())))
-            self.page_title = Adw.WindowTitle(title="Play")
-            header = Adw.HeaderBar(show_start_title_buttons=False, title_widget=self.page_title)
+            sidebar_layout = self.cfg.get("layout") == "sidebar"
+
+            def state_box(**kw):
+                box = Gtk.Box(spacing=STYLE["s6"], valign=Gtk.Align.CENTER, **kw)
+                dot = css_class(Gtk.Box(valign=Gtk.Align.CENTER), "dot", "ready")
+                label = css_class(Gtk.Label(label="Ready", xalign=0), "caption-heading")
+                box.append(dot)
+                box.append(label)
+                self.dots.append(dot)
+                self.state_labels.append(label)
+                return box
+
+            def action_stack():
+                """Play and Stop share one spot: Stop takes Play's place while the game (or a preload) runs."""
+                play_btn = pill("Play", "play", handler=self.on_launch)
+                stop_btn = pill("Stop", "stop", handler=self.on_stop)
+                s = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE, halign=Gtk.Align.CENTER)
+                for name, b in (("play", play_btn), ("stop", stop_btn)):
+                    b.set_valign(Gtk.Align.FILL)
+                    s.add_named(b, name)
+                s.set_size_request(STYLE["w_action"], STYLE["h_action"])
+                self.actions.append(s)
+                return s, play_btn
+
+            def home_button():
+                b = css_class(Gtk.Button(icon_name="go-home-symbolic", tooltip_text="Home"), "flat")
+                b.connect("clicked", lambda _b: self.top.set_visible_child_name("home"))
+                return b
+
             self.save_btn = small("Save", handler=self.on_save)
             self.save_btn.set_tooltip_text("Keep the graphics settings and paths, and write the game's settings file")
-            header.pack_end(self.save_btn)
-            view = Adw.ToolbarView(content=self.stack)
-            view.add_top_bar(header)
-            split = Adw.OverlaySplitView(sidebar=side_view, content=view, min_sidebar_width=STYLE["w_sidebar"],
-                                         max_sidebar_width=STYLE["w_sidebar"])
-            self.toasts = Adw.ToastOverlay(child=split)
-            self.set_content(self.toasts)
+            if sidebar_layout:
+                self.sidebar = css_class(Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE, vexpand=True), "navigation-sidebar")
+                self.sidebar.connect("row-selected", lambda _l, row: row and self.stack.set_visible_child_name(row.page))
+                side = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+                side.append(self.sidebar)
+                side.append(state_box(margin_start=STYLE["s18"], margin_end=STYLE["s18"], margin_bottom=STYLE["s18"]))
+                side_view = Adw.ToolbarView(content=side)
+                side_header = Adw.HeaderBar(show_end_title_buttons=False,
+                                            title_widget=Adw.WindowTitle(title="Protonida", subtitle=version()))
+                side_header.pack_start(home_button())
+                side_view.add_top_bar(side_header)
+                self.page_title = Adw.WindowTitle(title="Start")
+                header = Adw.HeaderBar(show_start_title_buttons=False, title_widget=self.page_title)
+                header.pack_end(self.save_btn)
+                view = Adw.ToolbarView(content=self.stack)
+                view.add_top_bar(header)
+                app_view = Adw.OverlaySplitView(sidebar=side_view, content=view, min_sidebar_width=STYLE["w_sidebar"],
+                                                max_sidebar_width=STYLE["w_sidebar"])
+            else:
+                self.sidebar, self.page_title = None, None
+                header = Adw.HeaderBar(title_widget=Adw.ViewSwitcher(stack=self.stack, policy=Adw.ViewSwitcherPolicy.WIDE))
+                header.pack_start(home_button())
+                header.pack_start(state_box(margin_start=STYLE["s6"]))
+                header.pack_end(self.save_btn)
+                app_view = Adw.ToolbarView(content=self.stack)
+                app_view.add_top_bar(header)
             self.stack.connect("notify::visible-child-name", lambda *_: self.on_page())
 
-            # Play: the banner (the drawn scene, or your own picture set under Paths), the buttons, start options.
-            banner = css_class(Gtk.Overlay(overflow=Gtk.Overflow.HIDDEN), "banner")
-            banner.set_size_request(-1, STYLE["h_banner"])
-            self.scene = Gtk.DrawingArea(hexpand=True, vexpand=True)
+            # Home: the scene fills the window (or your own picture, set under Paths); on opening it fades in, then a thin
+            # frame draws itself around it, then the name and the buttons rise into place (build_css: .home.shown).
+            self.home = css_class(Gtk.Overlay(), "home")
+            self.scene = css_class(Gtk.DrawingArea(hexpand=True, vexpand=True), "home-scene")
             self.scene.set_draw_func(lambda _a, cr, w, h: draw_scene(cr, w, h))
-            self.picture = Gtk.Picture(hexpand=True, vexpand=True, content_fit=Gtk.ContentFit.COVER, visible=False)
-            banner.set_child(self.scene)
-            banner.add_overlay(self.picture)
-            shade = css_class(Gtk.Box(), "banner-shade")
-            shade.set_can_target(False)
-            banner.add_overlay(shade)
-            text = css_class(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.END), "banner-text")
-            text.append(css_class(Gtk.Label(label=f"NEXT · XBOX SERIES ON LINUX · {version()}".strip(" ·"), xalign=0), "hero-tag"))
-            text.append(css_class(Gtk.Label(label="PROTONIDA", xalign=0), "hero"))
+            self.picture = css_class(Gtk.Picture(hexpand=True, vexpand=True, content_fit=Gtk.ContentFit.COVER, visible=False), "home-scene")
+            self.home.set_child(self.scene)
+            self.home.add_overlay(self.picture)
+            for cls in ("home-shade", "home-frame"):
+                layer = css_class(Gtk.Box(), cls)
+                layer.set_can_target(False)
+                self.home.add_overlay(layer)
+            home_header = css_class(Adw.HeaderBar(show_title=False), "flat", "home-ui")
+            home_header.pack_start(state_box(margin_start=STYLE["s12"]))
+            home_bar = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.START)
+            home_bar.append(home_header)
+            self.home.add_overlay(home_bar)
+            hero = css_class(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.END, halign=Gtk.Align.START),
+                             "home-ui", "home-text")
+            hero.append(css_class(Gtk.Label(label=f"NEXT · XBOX SERIES ON LINUX · {version()}".strip(" ·"), xalign=0), "hero-tag"))
+            hero.append(css_class(Gtk.Label(label="PROTONIDA", xalign=0), "hero"))
             self.summary = Gtk.Label(label="", xalign=0, wrap=True)
-            text.append(self.summary)
-            banner.add_overlay(text)
+            hero.append(self.summary)
+            home_action, self.play_btn = action_stack()
+            home_action.set_halign(Gtk.Align.START)
+            home_action.set_margin_top(STYLE["s24"])
+            customize = css_class(Gtk.Button(label="Customize", halign=Gtk.Align.START), "flat", "pill", "home-link")
+            customize.set_size_request(STYLE["w_action"], -1)
+            customize.connect("clicked", lambda _b: self.open_app("start"))
+            self.progress3 = Gtk.ProgressBar(visible=False, margin_top=STYLE["s12"])
+            self.progress3.set_size_request(STYLE["w_action"], -1)
+            self.progress3.set_halign(Gtk.Align.START)
+            self.home_status = css_class(Gtk.Label(xalign=0, wrap=True, max_width_chars=60, margin_top=STYLE["s6"]), "home-status")
+            for w in (home_action, customize, self.progress3, self.home_status):
+                hero.append(w)
+            self.home.add_overlay(hero)
+            self.top.add_named(self.home, "home")
+            self.top.add_named(app_view, "app")
 
-            # Play and Stop share one spot: Stop takes Play's place while the game (or a preload) runs. Customize sits below.
-            self.play_btn = pill("Play", "play", handler=self.on_launch)
-            self.stop_btn = pill("Stop", "stop", handler=self.on_stop)
-            self.action = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE, halign=Gtk.Align.CENTER)
-            for b in (self.play_btn, self.stop_btn):
-                b.set_valign(Gtk.Align.FILL)
-            self.action.add_named(self.play_btn, "play")
-            self.action.add_named(self.stop_btn, "stop")
-            self.action.set_size_request(STYLE["w_action"], STYLE["h_action"])
-            custom_btn = pill("Customize", "flat", handler=lambda _b: self.stack.set_visible_child_name("graphics"))
-            custom_btn.set_halign(Gtk.Align.CENTER)
-            buttons = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=STYLE["s6"], halign=Gtk.Align.CENTER)
-            buttons.append(self.action)
-            buttons.append(custom_btn)
+            # Start: what a start does (status, Play / Stop, start options) and Misc.
+            start_action, start_play = action_stack()
             self.progress = Gtk.ProgressBar(visible=False, hexpand=True)
             self.status = css_class(Gtk.Label(label="Ready. Settings apply on the next start; shaders are made once and kept.",
                                               wrap=True, justify=Gtk.Justification.CENTER), "dim-label")
+            self.status.bind_property("label", self.home_status, "label", GObject.BindingFlags.SYNC_CREATE)
             self.preload_first = Adw.SwitchRow(title="Make every shader before the game starts", subtitle="About 20 minutes, once")
             self.skip_intro = Adw.SwitchRow(title="Skip the intro movies", subtitle="Movies during play still run")
             preload_row = Adw.ActionRow(title="Preload only", subtitle="Make the shaders now, without starting the game")
@@ -872,15 +938,19 @@ def run_gui() -> None:
             preload_row.add_suffix(self.preload_btn)
             self.cache_label = info_row("Shader cache")
             self.cache_label.set_subtitle("…")
-            self.run_btns = [self.play_btn, self.preload_btn]
+            self.layout_row = Adw.ComboRow(title="Layout", subtitle="Where the pages are listed; used from the next opening",
+                                           model=Gtk.StringList.new([label for _, label in LAYOUTS]))
+            self.layout_row.set_selected(next((i for i, (v, _) in enumerate(LAYOUTS) if v == self.cfg.get("layout")), 0))
+            self.run_btns = [self.play_btn, start_play, self.preload_btn]
             play = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=STYLE["s24"])
-            for w in (banner, buttons, self.progress, self.status,
-                      group("Start", "", self.preload_first, self.skip_intro, preload_row, self.cache_label)):
+            for w in (start_action, self.progress, self.status,
+                      group("Start", "", self.preload_first, self.skip_intro, preload_row, self.cache_label),
+                      group("Misc", "", self.layout_row)):
                 play.append(w)
             clamp = Adw.Clamp(maximum_size=900, child=play, margin_top=STYLE["s24"], margin_bottom=STYLE["s24"],
                               margin_start=STYLE["s12"], margin_end=STYLE["s12"])
             self.stack.add_titled_with_icon(Gtk.ScrolledWindow(child=clamp, hscrollbar_policy=Gtk.PolicyType.NEVER),
-                                            "play", "Play", "input-gaming-symbolic")
+                                            "start", "Start", "media-playback-start-symbolic")
 
             # Graphics: Optimised Settings first, then the F1 menu's rows, then extra switches.
             self.hw = detect_hardware()
@@ -954,16 +1024,19 @@ def run_gui() -> None:
 
             self.lines = []
             self.apply(self.cfg)
-            for name in ("play", "graphics", "shaders", "paths", "log"):
-                pg = self.stack.get_page(self.stack.get_child_by_name(name))
-                box = Gtk.Box(spacing=STYLE["s12"], margin_top=STYLE["s6"], margin_bottom=STYLE["s6"])
-                box.append(Gtk.Image(icon_name=pg.get_icon_name()))
-                box.append(Gtk.Label(label=pg.get_title(), xalign=0))
-                row = Gtk.ListBoxRow(child=box)
-                row.page = name
-                self.sidebar.append(row)
-            self.stack.set_visible_child_name("play")
+            if self.sidebar:
+                for name in ("start", "graphics", "shaders", "paths", "log"):
+                    pg = self.stack.get_page(self.stack.get_child_by_name(name))
+                    box = Gtk.Box(spacing=STYLE["s12"], margin_top=STYLE["s6"], margin_bottom=STYLE["s6"])
+                    box.append(Gtk.Image(icon_name=pg.get_icon_name()))
+                    box.append(Gtk.Label(label=pg.get_title(), xalign=0))
+                    row = Gtk.ListBoxRow(child=box)
+                    row.page = name
+                    self.sidebar.append(row)
+            self.stack.set_visible_child_name("start")
             self.on_page()
+            self.top.set_visible_child_name("home")
+            self.connect("map", lambda *_: GLib.timeout_add(60, lambda: self.home.add_css_class("shown")))
             self.refresh_cache()
             if prefix_server_running(self.cfg["prefix"]):  # a game started before this window opened can still be stopped
                 self.show_running(True)
@@ -973,13 +1046,20 @@ def run_gui() -> None:
         def on_page(self):
             """Keeps the sidebar's selection and the header's title on the page shown (Customize jumps to Graphics)."""
             name = self.stack.get_visible_child_name()
+            if not self.sidebar:
+                return
             self.page_title.set_title(self.stack.get_page(self.stack.get_visible_child()).get_title())
             row = next((r for r in self.sidebar if getattr(r, "page", None) == name), None)
             if row and self.sidebar.get_selected_row() is not row:
                 self.sidebar.select_row(row)
 
+        def open_app(self, page):
+            self.stack.set_visible_child_name(page)
+            self.top.set_visible_child_name("app")
+
         def show_running(self, running):
-            self.action.set_visible_child_name("stop" if running else "play")
+            for s in self.actions:
+                s.set_visible_child_name("stop" if running else "play")
 
         def toast(self, text):
             self.toasts.add_toast(Adw.Toast(title=GLib.markup_escape_text(text), timeout=3))
@@ -1052,31 +1132,33 @@ def run_gui() -> None:
 
         def show_progress(self, fraction, text):
             """A real bar and its words on the Play page and the Shaders page; `fraction` None: busy, no count yet."""
-            for bar in (self.progress, self.progress2):
+            for bar in (self.progress, self.progress2, self.progress3):
                 bar.set_visible(True)
             for label in (self.status, self.progress_text2):
                 label.set_label(text)
             if fraction is None:
                 if not self.pulse_id:
-                    self.pulse_id = GLib.timeout_add(120, lambda: (self.progress.pulse(), self.progress2.pulse(), True)[2])
+                    self.pulse_id = GLib.timeout_add(120, lambda: [b.pulse() for b in (self.progress, self.progress2, self.progress3)] and True)
             else:
                 self.stop_pulse(hide=False)
-                for bar in (self.progress, self.progress2):
+                for bar in (self.progress, self.progress2, self.progress3):
                     bar.set_fraction(fraction)
 
         # --- state shown to the player -------------------------------------------------
         def set_state(self, name: str, text: str):
-            for c in ("ready", "running", "preloading", "bad"):
-                self.state_dot.remove_css_class(c)
-            self.state_dot.add_css_class(name)
-            self.state_label.set_label(text)
+            for dot in self.dots:
+                for c in ("ready", "running", "preloading", "bad"):
+                    dot.remove_css_class(c)
+                dot.add_css_class(name)
+            for label in self.state_labels:
+                label.set_label(text)
 
         def stop_pulse(self, hide=True):
             if self.pulse_id:
                 GLib.source_remove(self.pulse_id)
                 self.pulse_id = 0
             if hide:
-                for bar in (self.progress, self.progress2):
+                for bar in (self.progress, self.progress2, self.progress3):
                     bar.set_visible(False)
 
         def update_background(self):
@@ -1115,6 +1197,7 @@ def run_gui() -> None:
             self.cfg["extra_sets"] = buf.get_text(buf.get_start_iter(), buf.get_end_iter(), False)
             self.cfg["preload_first"] = self.preload_first.get_active()
             self.cfg["skip_intro"] = self.skip_intro.get_active()
+            self.cfg["layout"] = LAYOUTS[self.layout_row.get_selected()][0]
             return self.cfg
 
         def on_row(self, drop, _pspec, key):
