@@ -1,0 +1,114 @@
+# Removes branches that are no longer needed, so the branch list only shows live work.
+#
+# A branch is removed when:
+#   - its pull request was merged or closed (right away, when the pull request closes), or
+#   - it has no open pull request and no new commit for STALE_DAYS days (weekly sweep).
+# It is never removed when it is the default branch, protected, or the head of an open pull request.
+#
+# Nothing is lost: unless the branch's last commit is already part of the default branch, it is
+# first kept as a tag named archive/<branch>. To bring one back:
+#   git push origin refs/tags/archive/<branch>:refs/heads/<branch>
+#
+# Only branch names and commit ids are read: no code from a pull request is checked out or run,
+# so pull_request_target is safe here.
+name: branch-cleanup
+on:
+  pull_request_target:
+    types: [closed]
+  schedule:
+    - cron: '17 3 * * 1'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Only list what would be archived or deleted'
+        type: boolean
+        default: true
+permissions:
+  contents: write
+  pull-requests: read
+concurrency:
+  group: branch-cleanup
+  cancel-in-progress: false
+env:
+  STALE_DAYS: '14'
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const dryRun = context.eventName === 'workflow_dispatch' && `${context.payload.inputs?.dry_run}` !== 'false';
+            const staleMs = Number(process.env.STALE_DAYS) * 86400 * 1000;
+            const meta = (await github.rest.repos.get({ owner, repo })).data;
+            const main = meta.default_branch;
+
+            // True when `sha` is already contained in the default branch.
+            async function inMain(sha) {
+              if (!sha) return false;
+              try {
+                const c = await github.rest.repos.compareCommitsWithBasehead({ owner, repo, basehead: `${main}...${sha}`, per_page: 1 });
+                return c.data.status === 'behind' || c.data.status === 'identical';
+              } catch (e) {
+                return false; // e.g. no common ancestor: keep an archive tag to be safe
+              }
+            }
+
+            async function remove(branch, sha, reason, archive) {
+              core.info(`${dryRun ? '[dry run] ' : ''}${archive ? 'archive + delete' : 'delete'} ${branch} (${reason})`);
+              if (dryRun) return;
+              if (archive) {
+                const ref = `tags/archive/${branch}`;
+                try {
+                  await github.rest.git.createRef({ owner, repo, ref: `refs/${ref}`, sha });
+                } catch (e) {
+                  if (e.status !== 422) throw e; // 422: tag exists, point it at the latest commit
+                  await github.rest.git.updateRef({ owner, repo, ref, sha, force: true });
+                }
+              }
+              try {
+                await github.rest.git.deleteRef({ owner, repo, ref: `heads/${branch}` });
+              } catch (e) {
+                if (e.status !== 422 && e.status !== 404) throw e; // already gone
+              }
+            }
+
+            // Decide what to do with one branch, given the pull requests that used it as head.
+            async function handle(branch, sha, prs) {
+              if (branch === main) return;
+              if (prs.some(p => p.state === 'open')) { core.info(`keep ${branch} (open pull request)`); return; }
+              const merged = prs.find(p => p.merged_at && p.head.sha === sha);
+              const safe = (await inMain(sha)) || (merged && await inMain(merged.merge_commit_sha));
+              if (prs.length) {
+                const p = prs[0];
+                await remove(branch, sha, `pull request #${p.number} ${p.merged_at ? 'merged' : 'closed'}`, !safe);
+                return;
+              }
+              const commit = (await github.rest.repos.getCommit({ owner, repo, ref: sha })).data;
+              const when = new Date(commit.commit.committer.date);
+              if (Date.now() - when.getTime() < staleMs) { core.info(`keep ${branch} (recent commit, no pull request yet)`); return; }
+              await remove(branch, sha, `no pull request, last commit ${when.toISOString().slice(0, 10)}`, !safe);
+            }
+
+            const prsFor = async (branch) => (await github.paginate(github.rest.pulls.list,
+              { owner, repo, state: 'all', head: `${owner}:${branch}`, per_page: 100 }))
+              .sort((a, b) => b.number - a.number);
+
+            if (context.eventName === 'pull_request_target') {
+              const pr = context.payload.pull_request;
+              if (pr.head.repo?.full_name !== `${owner}/${repo}`) return; // fork: not ours to delete
+              let branch;
+              try {
+                branch = (await github.rest.repos.getBranch({ owner, repo, branch: pr.head.ref })).data;
+              } catch (e) { if (e.status === 404) return; throw e; }
+              if (branch.protected) return;
+              await handle(pr.head.ref, branch.commit.sha, await prsFor(pr.head.ref));
+              return;
+            }
+
+            const branches = await github.paginate(github.rest.repos.listBranches, { owner, repo, per_page: 100 });
+            for (const b of branches) {
+              if (b.name === main || b.protected) continue;
+              await handle(b.name, b.commit.sha, await prsFor(b.name));
+            }
