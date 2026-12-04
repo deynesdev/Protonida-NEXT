@@ -211,7 +211,7 @@ Not repeated here because this tree already has them: retired objects dropped as
 - [x] A measured 14-configuration settings sweep, with the rejected experiments published too.
 - [x] SandBar and Darner/xmem fixes merged (v0.4.0), including the shader cache and save-game robustness fixes.
 - [x] Series X + DLSS texture corruption: not seen after the 2026-12-03 SandBar merge (7 runs, [details](docs/linux/merge-2026-12-03.md)); still slow and not stable on 6 GB.
-- [x] A prebuilt Linux release (v0.4.1 tarball with checksum) and a CI that runs in about 11 minutes (the slow exhaustive test runs nightly).
+- [x] A prebuilt Linux release (v0.5.0 tarball with checksum), automatic nightly prereleases from `main`, and a CI that runs in about 11 minutes (the slow exhaustive test runs nightly).
 
 ## Versioning and releases
 
