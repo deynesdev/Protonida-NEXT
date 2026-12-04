@@ -225,24 +225,10 @@ Not repeated here because this tree already has them: retired objects dropped as
 ### Latest nightly
 
 <!-- nightly:start -->
-**Latest nightly: [2026-12-04, `4ed5bdc`](https://github.com/deynesdev/Protonida-NEXT/releases/tag/nightly)**, built automatically from `main` after CI passed. Not tested on hardware; the tested release is the latest `vX.Y.Z`. New since the previous nightly or release:
+**Latest nightly: [2026-12-04, `f8c7533`](https://github.com/deynesdev/Protonida-NEXT/releases/tag/nightly)**, built automatically from `main` after CI passed. Not tested on hardware; the tested release is the latest `vX.Y.Z`. New since the previous nightly or release:
 
-- README: status table, precise claims, reconciled numbers; split installation and credits into docs (`21760ae`)
-- Verify DualShock 4/DualSense controller functionality (#7, `6c9dd08`)
-- watch: batch unguarding of block runs, ask one page before the region (from eikkapine/jaxe) (`a012ad7`)
-- gpu: root-argument cache, equal root constants, views, tables and buffers are not recorded again (from eikkapine/jaxe) (`c5f5593`)
-- gpu: cross-copy, mend refreshes that cross a flight's writes on the card (from eikkapine/jaxe) (`9daf8fc`)
-- watch: is_multiple_of for the unguard run log (clippy manual_is_multiple_of) (`dc05071`)
-- watch: remove VICTORY_UNGUARD_RUNS (`5cbc5cf`)
-- Launcher: play the intro movies by default, add a Skip the intro movies setting (`f556f49`)
-- README: honest 30 fps goal, finished goals, DualShock 4 verified, no Enter-at-title problem (`12aaea1`)
-- Launcher: replace Best for this laptop with a hardware-based Optimised Settings preset (#10, `0ee0f4e`)
-- Automatically archive and delete unused branches (#11, `89f6a80`)
-- Fix branch-cleanup workflow failing to start (#12, `0893371`)
-- Fix branch-cleanup: use pull_request trigger (#13, `91f2981`)
-- Keep archived branches as hidden refs instead of tags (#14, `f81652d`)
-- Roadmap: next leads for 30 fps from other builds (#15, `92c43a2`)
-- and 1 more, listed in the [release notes](https://github.com/deynesdev/Protonida-NEXT/releases/tag/nightly)
+- Launcher: make its settings and DLSS reach the game (#18, `d725409`)
+- Auto video memory limit keeps room on the card under Wine (#16, `f8c7533`)
 <!-- nightly:end -->
 
 ## Contributing
