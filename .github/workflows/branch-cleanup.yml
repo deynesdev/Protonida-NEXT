@@ -9,12 +9,13 @@
 # first kept as a tag named archive/<branch>. To bring one back:
 #   git push origin refs/tags/archive/<branch>:refs/heads/<branch>
 #
-# Plain shell and the runner's own gh, with no third-party or marketplace actions, so the
-# repository's allowed-actions policy can't stop it from starting. Only branch names and commit
-# ids are read: no code from a pull request is checked out or run, so pull_request_target is safe.
+# It uses pull_request, not pull_request_target: GitHub blocks pull_request_target on public
+# repositories by default, and a workflow that lists it fails to start at all. Pull requests from
+# forks get a read-only token under pull_request, which is fine: their branches aren't ours to
+# delete anyway. Only branch names and commit ids are read; no code is checked out or run.
 name: branch-cleanup
 on:
-  pull_request_target:
+  pull_request:
     types: [closed]
   schedule:
     - cron: '17 3 * * 1'
@@ -95,7 +96,7 @@ jobs:
             remove "$b" "$sha" "$archive" "no pull request, last commit $age days ago"
           }
 
-          if [ "$EVENT" = pull_request_target ]; then
+          if [ "$EVENT" = pull_request ]; then
             [ "$PR_REPO" = "$REPO" ] || { echo "Branch is on a fork: not ours to delete."; exit 0; }
             enc=$(jq -rn --arg b "$PR_REF" '$b|@uri')
             info=$(gh api "repos/$REPO/branches/$enc" --jq '"\(.protected) \(.commit.sha)"' 2>/dev/null) \
