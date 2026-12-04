@@ -47,7 +47,7 @@
 | Frame generation | **Unavailable** under Wine |
 | Ray tracing | **Unavailable** in practice (0.2-2 fps, broken picture) |
 | Series X profile | **Experimental** (3-9.5 fps with DLSS, one device loss in 7 runs) |
-| Controllers | DualShock 4 / DualSense: **Implemented**, not verified in a play session |
+| Controllers | DualShock 4 / DualSense: **Verified**, button mapping is correct, rumble works as intended |
 | Installation | Manual source build (the *launcher* is one-click; the install is not) |
 | Maturity | Experimental |
 
