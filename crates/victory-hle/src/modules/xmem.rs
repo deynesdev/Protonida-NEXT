@@ -550,7 +550,7 @@ fn virtual_alloc_traced(
         LOW_RESERVATIONS.lock().unwrap_or_else(|e| e.into_inner()).push((at as usize, size));
         tracing::info!(at = format_args!("{:#x}", at as usize), size, "renderer port 1: a 32-bit graphics reservation of the title (its pages are arranged in address order when mapped)");
     }
-    note_protection(asked, kind, flags, at as usize, size, constrained);
+    note_protection(asked, kind, flags, at as usize, size);
     at
 }
 
@@ -559,30 +559,19 @@ fn virtual_alloc_traced(
 /// write-combined, 0x800 and on the GPU's): said for the 1st, 2nd, 4th.. time of
 /// each, with how much so far. (For placing it: memory the CPU reaches
 /// uncached or write-combined is memory it does not read.)
-///
-/// `ours`: the title let us choose the address (base NULL). With write-combining, a GPU-writable
-/// bit, no 32-bit address flag and a commit, such memory could be given card memory the CPU maps
-/// (a census for that, `pc-memory-allocator` P0): its line says "eligible for card mapping".
-fn note_protection(protect: u32, kind: u32, flags: u64, at: usize, size: usize, ours: bool) {
-    type Seen = std::collections::HashMap<(u32, u32, u64, bool), (u64, usize)>;
+fn note_protection(protect: u32, kind: u32, flags: u64, at: usize, size: usize) {
+    type Seen = std::collections::HashMap<(u32, u32, u64), (u64, usize)>;
     static SEEN: std::sync::Mutex<Option<Seen>> = std::sync::Mutex::new(None);
     let (n, bytes) = {
         let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
-        let e = seen.get_or_insert_with(Default::default).entry((protect, kind, flags, ours)).or_default();
+        let e = seen.get_or_insert_with(Default::default).entry((protect, kind, flags)).or_default();
         *e = (e.0 + 1, e.1 + size);
         *e
     };
     if n.is_power_of_two() {
-        let eligible = ours
-            && protect & 0x400 != 0
-            && protect & PAGE_GRAPHICS_RW_MASK != 0
-            && flags & ADDRESS_32BIT == 0
-            && kind & MEM_COMMIT != 0;
         tracing::info!(
-            "title memory asked for as protection {protect:#x}, kind {kind:#x}, flags {flags:#x}, address {}: {n} times, {} MB, last {at:#x}+{size:#x}{}",
-            if ours { "ours" } else { "the title's" },
-            bytes >> 20,
-            if eligible { " (eligible for card mapping)" } else { "" }
+            "title memory asked for as protection {protect:#x}, kind {kind:#x}, flags {flags:#x}: {n} times, {} MB, last {at:#x}+{size:#x}",
+            bytes >> 20
         );
     }
 }
