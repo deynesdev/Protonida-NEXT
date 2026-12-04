@@ -438,7 +438,9 @@ def prepare(cfg: dict, mode: str = "play") -> tuple[list[str], dict]:
         return cmd + ["preload", wine_path(str(Path(cfg["game_exe"]).parent))], env
     cmd += ["play", wine_path(cfg["game_exe"]), "--dlss", "off", "--no-framegen-ready"]
     if cfg.get("skip_intro"):
-        cmd += ["--set", "VICTORY_SKIP_BINK=1"]
+        # `intro`, not `1`: `1` also skips movies shown during play, and the title then waits on the skipped movie and
+        # freezes (crates/victory-hle/src/modules/bink.rs). `intro` skips only the movies before the world is first drawn.
+        cmd += ["--set", "VICTORY_SKIP_BINK=intro"]
     if mode == "preload-play":
         cmd.append("--preload")
     for line in cfg.get("extra_sets", "").splitlines():
