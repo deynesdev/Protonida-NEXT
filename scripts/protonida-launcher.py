@@ -181,7 +181,7 @@ def optimised_settings(hw: dict, dlss: bool) -> tuple[dict, list[str]]:
         why.append("DLSS off, Series S at 1280x720: " + ("no RTX card found." if not hw["rtx"] else "Streamline or nvapi is missing."))
     else:
         why.append("Series S 960x540 with DLSS performance: the measured best on an RTX laptop.")
-    # Video memory stays at Auto on every card: under Wine Auto keeps 2 GB or a sixth of the card free (6 GB cards get 4 GB),
+    # Video memory stays at Auto on every card: under Wine Auto keeps 1.5 GB or an eighth of the card free (6 GB cards get 4.5 GB),
     # which a fixed limit here would only get wrong for some card size.
     if hw["vram_gb"] is not None and hw["vram_gb"] < 6:
         # GUESS: the heat haze costs video memory a card under 6 GB is short of.
