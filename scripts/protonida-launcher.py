@@ -286,16 +286,23 @@ def wine_path(p: str) -> str:
     return "Z:" + str(p).replace("/", "\\")
 
 
-def has_streamline(cfg: dict) -> bool:
+def streamline_dir(cfg: dict) -> Path | None:
+    """The folder holding NVIDIA's Streamline DLLs (sl.interposer.dll), or None. The runtime looks only in
+    VICTORY_STREAMLINE_DIR, <VICTORY_HOME>/nvidia-sdk/Streamline/bin/x64 and beside victory.exe (play.rs, streamline_dir),
+    so prepare passes this folder in VICTORY_STREAMLINE_DIR: without it the game turned DLSS off (laptop, 2026-12-04)."""
     roots = [Path(cfg["runtime"]).parent / "nvidia-sdk", Path(cfg["xcl_home"]) / "nvidia-sdk"]
     for root in roots:
         if root.is_dir():
             for dirpath, dirs, files in os.walk(root):
                 if "sl.interposer.dll" in files:
-                    return True
+                    return Path(dirpath)
                 if len(Path(dirpath).relative_to(root).parts) >= 4:
                     dirs.clear()
-    return False
+    return None
+
+
+def has_streamline(cfg: dict) -> bool:
+    return streamline_dir(cfg) is not None
 
 
 # DLSS under Wine needs NVIDIA's nvapi (dxvk-nvapi, as Proton ships it) and NGX (the driver's own Wine DLLs) in the
@@ -409,6 +416,9 @@ def prepare(cfg: dict, mode: str = "play") -> tuple[list[str], dict]:
         "VICTORY_CACHE_DIR": wine_path(cfg["cache_dir"]), "VICTORY_GAME_DIR": wine_path(str(Path(cfg["game_exe"]).parent)),
         "VICTORY_LOG": "info",
     })
+    sl_dir = streamline_dir(cfg)
+    if sl_dir is not None and not os.environ.get("VICTORY_STREAMLINE_DIR"):
+        env["VICTORY_STREAMLINE_DIR"] = wine_path(str(sl_dir))
     if not prefix_server_running(cfg["prefix"]):
         subprocess.Popen([cfg["wineserver"], "-p"], cwd="/", env={**os.environ, "WINEPREFIX": cfg["prefix"]},
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
@@ -725,6 +735,14 @@ def self_test() -> int:
     assert SETTINGS_NAME == "sandbar-settings.txt"  # the file victory play reads (play.rs)
     got = parse_settings("VICTORY_MENU_CONSOLE=series-x\r\nVICTORY_MENU_DLSS=bogus\r\nVICTORY_PAD_BUTTONS=x\r\n# note\r\nVICTORY_AMBIENT=\r\n")
     assert got == {"VICTORY_MENU_CONSOLE": "series-x", "VICTORY_AMBIENT": ""}, got
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        sl = Path(tmp) / "xcl/nvidia-sdk/streamline-v2.14.16/bin/x64"
+        sl.mkdir(parents=True)
+        (sl / "sl.interposer.dll").write_bytes(b"")
+        probe = {"runtime": f"{tmp}/none/victory.exe", "xcl_home": f"{tmp}/xcl"}
+        assert streamline_dir(probe) == sl and wine_path(str(sl)).endswith("\\bin\\x64")
+        assert streamline_dir({"runtime": f"{tmp}/none/victory.exe", "xcl_home": f"{tmp}/none"}) is None
     print("self-test ok")
     return 0
 
