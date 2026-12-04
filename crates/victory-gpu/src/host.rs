@@ -7686,7 +7686,6 @@ mod card_steps;
 mod cross;
 #[cfg(feature = "diagnostics")]
 mod fill_wait;
-mod front_fast;
 #[cfg(feature = "diagnostics")]
 pub(crate) mod indirects;
 mod font;
@@ -13861,10 +13860,6 @@ static FLUSHES: [std::sync::atomic::AtomicU64; 4] = [const { std::sync::atomic::
 /// threads' copies; and the ranges asked ahead.
 static FRONT: [std::sync::atomic::AtomicU64; 4] = [const { std::sync::atomic::AtomicU64::new(0) }; 4];
 
-/// Since the last frame-rate line, with [`front_fast`] on: its passes, the
-/// claims they made and the long copies among them.
-static FRONT_FAST: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
-
 /// Since the last frame-rate line, nanoseconds of the submitting thread
 /// around its submissions ([`Host::send_late`]): after one is sent, its
 /// flight noted in the line, what settled meanwhile and the landed lists
@@ -14062,15 +14057,6 @@ fn split_line(frames: f64) {
         r[2] / 1e6,
         if front_sift() { "on" } else { "off" },
     );
-    if front_fast::on() {
-        let f: Vec<f64> = FRONT_FAST.iter().map(|n| n.swap(0, Ordering::Relaxed) as f64 / frames).collect();
-        tracing::info!(
-            "fast front pass per frame (VICTORY_FRONT_FAST): {:.1} passes, {:.0} claims, {:.1} long copies first",
-            f[0],
-            f[1],
-            f[2]
-        );
-    }
     tracing::info!(
         "asking about title memory per frame, all threads: {:.0} kernel askings over {:.0} MB ({:.1} ms, {:.0} pages of 4 KiB found \
          written, {:.0} askings refused); {:.0} questions about holes; view ranges: {:.0} answered by their \
@@ -14740,15 +14726,6 @@ impl Batch {
 
     /// Brings `[from, to)` of a copy up to date, timed.
     fn update(shadow: &crate::shadow::Shadow, from: usize, to: usize) {
-        let (us, copied) = Self::update_quiet(shadow, from, to);
-        PREPARING[0].fetch_add(us, Ordering::Relaxed);
-        PREPARING[1].fetch_add(copied as u64, Ordering::Relaxed);
-    }
-
-    /// [`Batch::update`] without the shared `PREPARING` counters: returns
-    /// the microseconds and the bytes copied, for a caller that adds them
-    /// once for many ([`front_fast`]).
-    fn update_quiet(shadow: &crate::shadow::Shadow, from: usize, to: usize) -> (u64, usize) {
         let started = std::time::Instant::now();
         let _one = crate::timeline::span("a copy's refresh");
         let copied = shadow.update(from, to - from);
@@ -14757,8 +14734,9 @@ impl Batch {
         crate::arena::mirror::refreshed(from, copied as u64, us);
         #[cfg(feature = "diagnostics")]
         crate::copystat::range(from, to - from, us, 0);
+        PREPARING[0].fetch_add(us, Ordering::Relaxed);
+        PREPARING[1].fetch_add(copied as u64, Ordering::Relaxed);
         crate::cores::log::note(crate::cores::log::COPIES, us);
-        (us, copied)
     }
 
     /// Whether `staging` is still to be refreshed in this submission (and
@@ -14915,51 +14893,6 @@ impl Batch {
             largest_first(due, due_bytes);
         }
         FLUSHES[3].fetch_add(self.front_dirty.len() as u64, Ordering::Relaxed);
-        if front_fast::on() {
-            // The textures one to a claim, then the long copies one to a claim,
-            // longest first, then the rest in blocks, counted once a claim.
-            let long = front_fast::order(&mut self.front_dirty);
-            let dirty = &self.front_dirty;
-            let spans = &self.spans;
-            let n = dirty.len();
-            let block = front_fast::block_for(n - long, crate::shadow::wide_threads());
-            let claims = front_fast::claims(n, long, block);
-            crate::shadow::wide_each_scoped(due.len() + claims, 1, &|lo, hi| {
-                for job in lo..hi {
-                    let Some(c) = job.checked_sub(due.len()) else {
-                        refresh_due(&due[job]);
-                        continue;
-                    };
-                    let (from, to) = front_fast::claim(n, long, block, c);
-                    let (mut us, mut bytes) = (0u64, 0u64);
-                    for &(idx, at, end) in &dirty[from..to] {
-                        let (took, copied) = Self::update_quiet(&spans[idx].0, at, end);
-                        us += took;
-                        bytes += copied as u64;
-                    }
-                    if us != 0 {
-                        PREPARING[0].fetch_add(us, Ordering::Relaxed);
-                    }
-                    if bytes != 0 {
-                        PREPARING[1].fetch_add(bytes, Ordering::Relaxed);
-                    }
-                }
-            });
-            FRONT_FAST[0].fetch_add(1, Ordering::Relaxed);
-            FRONT_FAST[1].fetch_add(claims as u64, Ordering::Relaxed);
-            FRONT_FAST[2].fetch_add(long as u64, Ordering::Relaxed);
-            FRONT[2].fetch_add(lap.elapsed().as_nanos() as u64, Ordering::Relaxed);
-            if ahead {
-                crate::watch::ask_ahead_done();
-            }
-            let took = started.elapsed().as_micros() as u64;
-            let summed = [0, 2].map(|i| PREPARING[i].load(Ordering::Relaxed)).iter().zip(before).map(|(now, was)| now.saturating_sub(was)).collect::<Vec<_>>();
-            PREPARING[2].fetch_sub(summed[1], Ordering::Relaxed);
-            PREPARING[0].fetch_sub(summed[0], Ordering::Relaxed);
-            PREPARING[0].fetch_add(took, Ordering::Relaxed);
-            SPLIT[6].fetch_add(started.elapsed().as_nanos() as u64, Ordering::Relaxed);
-            return;
-        }
         // (The textures one to a thread; the copies as `VICTORY_WIDE_CHUNK` says.)
         let chunk = crate::shadow::wide_chunk();
         let dirty = &self.front_dirty;
