@@ -136,7 +136,7 @@ On start the launcher copies the DLLs into the prefix, adds the `NGXCore` regist
 /usr/bin/python3 scripts/protonida-launcher.py
 ```
 
-Use the **system** Python (it has the GTK 4 bindings; a Homebrew or conda `python3` does not). Set *Game exe* in **Paths** to your `game_scarlett_master.exe`, press **Best for this laptop**, then **Save** and **Launch**.
+Use the **system** Python (it has the GTK 4 bindings; a Homebrew or conda `python3` does not). Set *Game exe* in **Paths** to your `game_scarlett_master.exe`, press **Optimised Settings**, then **Save** and **Launch**.
 
 To add it to your app menu:
 

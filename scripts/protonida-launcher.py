@@ -93,15 +93,111 @@ PRESETS = {
     "veryhigh": ["series-x", "720", "1440", "dlaa", "software", "0.8", "1", ""],
     "max": ["series-x", "720", "4k", "dlaa", "hardware", "0.8", "1", "4"],
 }
-# Measured best on this laptop (docs/settings-sweep-2026-12-02.md): Series S, DLSS performance (960x540 to 1920x1080),
-# RT off: 59.8 / 63.7 ms p50 vs 66.4 / 83.8 with DLSS off (720), clean picture. Series X with DLSS corrupted textures on 2026-12-02 (not seen after the 2026-12-03 merge, but 6-8 fps).
+# Measured best on the reference laptop (RTX 4050 Laptop 6 GB, Ryzen 5 7535HS, 30 GB, on AC; docs/linux/settings-sweep.md):
+# Series S, DLSS performance (960x540 to 1920x1080), RT off: 59.8 / 63.7 ms p50 vs 66.4 / 83.8 with DLSS off (720), clean
+# picture. Series X with DLSS corrupted textures on 2026-12-02 (not seen after the 2026-12-03 merge, but 6-8 fps).
 # Without DLSS (no Streamline or nvapi) write_settings turns DLSS off and the game falls back to 1280x720.
-BEST = {
+# optimised_settings starts from this and changes only what the detected hardware calls for.
+MEASURED_BEST = {
     "VICTORY_MENU_PRESET": "custom", "VICTORY_MENU_CONSOLE": "series-s", "VICTORY_MENU_S_RES": "540", "VICTORY_MENU_RES": "1080to1440",
     "VICTORY_MENU_DLSS": "performance", "VICTORY_MENU_RT": "off", "VICTORY_AMBIENT": "0.8", "VICTORY_AMBIENT_AIR": "1", "VICTORY_SHADOW_LIFT": "0",
     "VICTORY_PAINTED_EVERY": "", "VICTORY_LEAVE_OUT": "", "VICTORY_VRAM_BUDGET_MB": "", "VICTORY_MENU_FPS": "1000",
     "VICTORY_FPS_LINE": "1", "VICTORY_FULLSCREEN": "",
 }
+
+
+def _read(path: str) -> str:
+    try:
+        return Path(path).read_text(errors="replace").strip()
+    except OSError:
+        return ""
+
+
+def detect_hardware() -> dict:
+    """What optimised_settings needs to know about this machine. Every field may be missing (None) when it cannot be read;
+    nothing here needs root or extra packages (nvidia-smi comes with the NVIDIA driver)."""
+    hw = {"cpu": None, "threads": os.cpu_count(), "cpu_max_ghz": None, "ram_gb": None,
+          "gpu": None, "nvidia": False, "rtx": False, "vram_gb": None, "laptop": False, "on_battery": False}
+    for line in _read("/proc/cpuinfo").splitlines():
+        if line.startswith("model name"):
+            hw["cpu"] = line.split(":", 1)[1].strip()
+            break
+    khz = _read("/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq")
+    if khz.isdigit():
+        hw["cpu_max_ghz"] = round(int(khz) / 1e6, 1)
+    m = re.search(r"MemTotal:\s+(\d+) kB", _read("/proc/meminfo"))
+    if m:
+        hw["ram_gb"] = round(int(m.group(1)) / 1024 / 1024)
+    try:
+        out = subprocess.run(["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader,nounits"],
+                             capture_output=True, text=True, timeout=5).stdout.strip().splitlines()
+        if out:
+            name, mib = [x.strip() for x in out[0].rsplit(",", 1)]
+            hw.update(gpu=name, nvidia=True, rtx="RTX" in name.upper(), vram_gb=round(int(mib) / 1024))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    if hw["gpu"] is None:  # no NVIDIA driver tools: the vendor of the first display device tells at least who made it
+        for card in sorted(Path("/sys/class/drm").glob("card?/device/vendor")):
+            hw["gpu"] = {"0x10de": "NVIDIA (no nvidia-smi)", "0x1002": "AMD", "0x8086": "Intel"}.get(_read(str(card)), "unknown")
+            hw["nvidia"] = hw["gpu"].startswith("NVIDIA")
+            break
+    supplies = list(Path("/sys/class/power_supply").glob("*"))
+    batteries = [p for p in supplies if _read(str(p / "type")) == "Battery" and _read(str(p / "scope")) != "Device"]
+    mains = [p for p in supplies if _read(str(p / "type")) == "Mains"]
+    hw["laptop"] = bool(batteries)
+    if batteries:
+        hw["on_battery"] = (any(_read(str(p / "online")) == "0" for p in mains) if mains
+                            else any(_read(str(p / "status")) == "Discharging" for p in batteries))
+    return hw
+
+
+def describe_hardware(hw: dict) -> str:
+    parts = [hw["cpu"] or "unknown CPU"]
+    if hw["threads"]:
+        parts[0] += f" ({hw['threads']} threads)"
+    parts.append((hw["gpu"] or "unknown GPU") + (f" {hw['vram_gb']} GB" if hw["vram_gb"] else ""))
+    if hw["ram_gb"]:
+        parts.append(f"{hw['ram_gb']} GB RAM")
+    if hw["laptop"]:
+        parts.append("on battery" if hw["on_battery"] else "plugged in")
+    return " · ".join(parts)
+
+
+def optimised_settings(hw: dict, dlss: bool) -> tuple[dict, list[str]]:
+    """The Optimised Settings preset: MEASURED_BEST, changed for the hardware `hw` (detect_hardware) and whether DLSS can run.
+    Returns the settings and one plain line per change, for the launcher to show.
+
+    The game is CPU-bound on one submitting thread (docs/findings.md), so graphics settings move the frame time little;
+    the rules mostly keep weaker machines out of trouble (video memory, RAM, battery). Rules marked GUESS were not measured:
+    only the reference laptop was."""
+    cfg = dict(MEASURED_BEST)
+    why = []
+    if not (dlss and hw["rtx"]):
+        # Measured: Series S 720 with DLSS off is the old BEST, 66.4 ms p50 on the reference laptop.
+        cfg.update(VICTORY_MENU_DLSS="off", VICTORY_MENU_S_RES="720")
+        why.append("DLSS off, Series S at 1280x720: " + ("no RTX card found." if not hw["rtx"] else "Streamline or nvapi is missing."))
+    else:
+        why.append("Series S 960x540 with DLSS performance: the measured best on an RTX laptop.")
+    if hw["vram_gb"] is not None and hw["vram_gb"] < 6:
+        # GUESS: the sweep used 4.5-5 GB of the 4050's 6 GB at these settings.
+        cfg.update(VICTORY_VRAM_BUDGET_MB="4096", VICTORY_LEAVE_OUT="731a39171b568298")
+        why.append(f"Video memory limit 4 GB and heat haze left out: only {hw['vram_gb']} GB on the card (a guess, not measured).")
+    if hw["ram_gb"] is not None and hw["ram_gb"] < 24:
+        # GUESS: the game ran well under the 20 GB cap on 30 GB; below 24 GB keep 6 GB for the desktop and Wine.
+        cfg["memory_max_gb"] = str(max(8, hw["ram_gb"] - 6))
+        why.append(f"Memory cap {cfg['memory_max_gb']} GB: {hw['ram_gb']} GB RAM (a guess, not measured).")
+        if hw["ram_gb"] < 16:
+            why.append("Under 16 GB RAM the game may not start or may stutter (a guess).")
+    if hw["on_battery"]:
+        # GUESS: on battery the CPU clocks down, and the CPU is what limits the game. A 30 fps cap costs nothing at today's
+        # speed and lets the CPU rest on easy frames. (Leaving light and fog out gave no gain on AC, sweep row s720-lean.)
+        cfg["VICTORY_MENU_FPS"] = "30"
+        why.append("On battery: 30 fps cap to save power. Plug in for the best speed (a guess, not measured).")
+    if hw["threads"] is not None and hw["threads"] < 8:
+        why.append(f"Only {hw['threads']} CPU threads: expect a lower frame rate than the reference laptop's 12 (no setting fixes this).")
+    return cfg, why
+
+
 PATHS = [
     ("runtime", "victory.exe", str(REPO / "target/x86_64-pc-windows-gnullvm/release/victory.exe")),
     ("game_exe", "Game exe", ""),
@@ -138,7 +234,9 @@ def dir_size_gb(path: str) -> float:
 
 def default_config() -> dict:
     cfg = {k: v for k, _, v in PATHS}
-    cfg.update(BEST)
+    hw = detect_hardware()
+    hw["on_battery"] = False  # a first start on battery should not keep the battery settings for good
+    cfg.update(optimised_settings(hw, dlss_ready(cfg))[0])
     cfg["extra_sets"] = ""
     cfg["preload_first"] = cache_is_empty(cfg)
     cfg["skip_intro"] = False
@@ -586,6 +684,19 @@ def self_test() -> int:
     assert parse_progress("INFO vkd3d: 5 of 10 something else") is None
     assert time_left(0.5, 600) == "about 10 min left" and time_left(0.01, 600) == "" and time_left(0.99, 600) == "less than a minute left"
     assert DONE_LINE.search("Shaders preloaded in 21.4 min. Starting the game.").group(1) == "21.4"
+    ref = {"cpu": "AMD Ryzen 5 7535HS", "threads": 12, "cpu_max_ghz": 4.6, "ram_gb": 30, "gpu": "NVIDIA GeForce RTX 4050 Laptop GPU",
+           "nvidia": True, "rtx": True, "vram_gb": 6, "laptop": True, "on_battery": False}
+    assert optimised_settings(ref, True)[0] == MEASURED_BEST  # the reference laptop gets exactly what was measured
+    got = optimised_settings(ref, False)[0]
+    assert got["VICTORY_MENU_DLSS"] == "off" and got["VICTORY_MENU_S_RES"] == "720"
+    weak = dict(ref, gpu="AMD", nvidia=False, rtx=False, vram_gb=4, ram_gb=16, threads=6, on_battery=True)
+    got, why = optimised_settings(weak, True)
+    assert got["VICTORY_MENU_DLSS"] == "off" and got["VICTORY_VRAM_BUDGET_MB"] == "4096" and got["memory_max_gb"] == "10"
+    assert got["VICTORY_MENU_FPS"] == "30" and len(why) == 5, why
+    unknown = {k: None for k in ref} | {"nvidia": False, "rtx": False, "laptop": False, "on_battery": False}
+    assert optimised_settings(unknown, True)[0]["VICTORY_MENU_DLSS"] == "off"
+    assert describe_hardware(unknown) == "unknown CPU · unknown GPU"
+    detect_hardware()  # must not raise on any machine
     print("self-test ok")
     return 0
 
@@ -782,14 +893,16 @@ def run_gui() -> None:
             self.extra = Gtk.TextView(monospace=True)
             self.extra.set_size_request(-1, 72)
             gbuttons = Gtk.Box(spacing=STYLE["s8"])
-            for label, handler, extra in (("BEST FOR THIS LAPTOP", self.on_best, "primary"), ("SAVE", self.on_save, None)):
+            for label, handler, extra in (("OPTIMISED SETTINGS", self.on_optimised, "primary"), ("SAVE", self.on_save, None)):
                 b = css_class(Gtk.Button(label=label), "sm")
                 if extra:
                     b.add_css_class(extra)
                 b.connect("clicked", handler)
                 gbuttons.append(b)
             gfoot = css_class(Gtk.Label(label="The game's F1 menu changes these too.", xalign=0), "caption")
-            self.stack.add_titled(page(gbuttons, group_label("Graphics"), card(grid, note_label, gfoot),
+            self.hw = detect_hardware()
+            self.hw_label = css_class(Gtk.Label(label="This machine: " + describe_hardware(self.hw), xalign=0, wrap=True), "caption")
+            self.stack.add_titled(page(gbuttons, self.hw_label, group_label("Graphics"), card(grid, note_label, gfoot),
                                        group_label("Extra --set switches (VAR=value per line)"), self.extra), "graphics", "Graphics")
 
             # Shaders: what the cache holds, and what can be done with it.
@@ -987,11 +1100,15 @@ def run_gui() -> None:
                 self.apply(cfg)
             self.refresh_summary()
 
-        def on_best(self, _b):
+        def on_optimised(self, _b):
+            self.hw = detect_hardware()  # again: the charger may have been plugged in or out since the window opened
             cfg = self.collect()
-            cfg.update(BEST)
+            settings, why = optimised_settings(self.hw, self.streamline)
+            cfg.update(settings)
             self.apply(cfg)
-            self.status.set_label("Best measured settings for this laptop selected (Save or Play to keep them).")
+            text = "\n".join(["This machine: " + describe_hardware(self.hw)] + why)
+            self.hw_label.set_label(text)
+            self.status.set_label("Optimised Settings selected for this machine (Save or Play to keep them).")
 
         def on_save(self, _b):
             save_config(self.collect())
