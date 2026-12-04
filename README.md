@@ -220,6 +220,14 @@ Not repeated here because this tree already has them: retired objects dropped as
 - **A good update is pushed to git automatically.** An update counts as good when all of these hold on the final tree: it builds (release, `x86_64-pc-windows-gnullvm`), clippy is clean, the new and touched tests pass, a Series S run in the open world has no device loss and no slowdown beyond noise against the last release, and the save was restored identical after the run. Then it is pushed to a branch and opened as a pull request; `main` and the release tag follow once CI is green. A change that fails any of these is not pushed; the reason goes in the commit notes or `docs/linux`.
 - **Numbers in this README come from runs on the tree that is released**, with the run count named. A result that varied between runs is written as a range, with failures counted (Series X + DLSS is an example), and never as its best run.
 
+- **Nightly builds are automatic and untested.** Every night at about 02:00 Polish time, [a workflow](.github/workflows/nightly-release.yml) checks whether `main` has new changes since the last nightly and whether CI passed on them. If both hold, it builds `victory.exe` (release, `x86_64-pc-windows-gnullvm`), packs it like a release (with the DXC pair and llvm-mingw's `libunwind.dll`), publishes it as the **prerelease [`nightly`](https://github.com/deynesdev/Protonida-NEXT/releases/tag/nightly)** (one rolling tag, replaced each time; the tested `vX.Y.Z` release stays marked Latest) and updates the block below. Nothing new means no build. It can also be started by hand from the Actions tab (Nightly release, Run workflow).
+
+### Latest nightly
+
+<!-- nightly:start -->
+No nightly has been published yet.
+<!-- nightly:end -->
+
 ## Contributing
 
 Issues and pull requests are welcome at [deynesdev/Protonida-NEXT](https://github.com/deynesdev/Protonida-NEXT). The rule is evidence: say what you measured, on what, and how. The upstream's contributor notes are kept in [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md); they refer to the upstream repository. Much of the code in this tree was written with [Claude Code](https://claude.com/claude-code).
