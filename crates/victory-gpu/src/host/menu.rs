@@ -445,7 +445,7 @@ fn about_item(var: &str) -> [&'static str; 3] {
         "VICTORY_VRAM_BUDGET_MB" => [
             "THE MOST VIDEO MEMORY THE GAME AIMS TO USE. LOWER LEAVES",
             "ROOM FOR OTHER APPS, BUT TEXTURES MAY LOAD LATER. AUTO:",
-            "WINDOWS' BUDGET; ON LINUX THE CARD LESS 2 GB OR A SIXTH.",
+            "WINDOWS' BUDGET; LINUX: THE CARD LESS 1.5 GB OR AN 8TH.",
         ],
         PRESET => [
             "SETS RESOLUTION, CONSOLE, DLSS, RAY TRACING AND LIGHT AT",

@@ -1632,13 +1632,13 @@ fn vram_budget_cap(dedicated: impl FnOnce() -> Option<u64>) -> Option<u64> {
 }
 
 /// Auto's budget limit under Wine for a card with `dedicated` bytes of its own memory: all of
-/// it but a sixth, and at least 2 GiB, left for the desktop, the swap chain, DLSS and what we
-/// make with no room test; 2 GiB at least. 6 GB gives 4 GB (the limit the 4050 is being measured
-/// with), 8 GB gives 6, 12 gives 10, 24 gives 20 (19,000 MB held on a 24 GB card,
-/// docs/linux-proton.md).
+/// it but an eighth, and at least 1.5 GiB, left for the desktop, the swap chain, DLSS and what
+/// we make with no room test; 2 GiB at least. 6 GB gives 4.5 GB, 8 gives 6.5, 12 gives 10.5,
+/// 24 gives 21. A 2 GiB margin (4 GB on the RTX 4050 Laptop) was more stable than none but made
+/// textures and light come in visibly later at every launch (2026-12-04).
 fn auto_vram_cap(dedicated: u64) -> u64 {
     const GIB: u64 = 1 << 30;
-    dedicated.saturating_sub((2 * GIB).max(dedicated / 6)).max(2 * GIB)
+    dedicated.saturating_sub((3 * GIB / 2).max(dedicated / 8)).max(2 * GIB)
 }
 
 /// The host if it has been made (never makes it).
@@ -2040,10 +2040,10 @@ mod tests {
     #[test]
     fn auto_vram_cap_leaves_room_on_small_cards() {
         const GIB: u64 = 1 << 30;
-        assert_eq!(super::auto_vram_cap(6 * GIB), 4 * GIB);
-        assert_eq!(super::auto_vram_cap(8 * GIB), 6 * GIB);
-        assert_eq!(super::auto_vram_cap(12 * GIB), 10 * GIB);
-        assert_eq!(super::auto_vram_cap(24 * GIB), 20 * GIB);
+        assert_eq!(super::auto_vram_cap(6 * GIB), 9 * GIB / 2);
+        assert_eq!(super::auto_vram_cap(8 * GIB), 13 * GIB / 2);
+        assert_eq!(super::auto_vram_cap(12 * GIB), 21 * GIB / 2);
+        assert_eq!(super::auto_vram_cap(24 * GIB), 21 * GIB);
         assert_eq!(super::auto_vram_cap(3 * GIB), 2 * GIB);
     }
 
