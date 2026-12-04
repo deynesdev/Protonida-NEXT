@@ -72,7 +72,7 @@ The title's own x86-64 code runs natively under Wine: there is **no CPU emulatio
 | 🐧 **Linux-first** | The upstream runtime is written for Windows; here the target is **Fedora + Wine + NVIDIA**, with a tested install path, a Linux launcher and Linux-specific fixes. |
 | 🎮 **DLSS under Wine** *(Verified)* | NVIDIA DLSS Super Resolution runs through Streamline on Linux ([how](#dlss-under-wine)). The best balance found is **960x540 rendered, 1920x1080 shown** at about 60 ms/frame. |
 | ⚡ **A patched `wineserver`** *(Verified)* | The title maps ~29,000 memory views; stock Wine scans them linearly on every call. Indexing them by address cut CPU prep from ~950 ms to ~74 ms per frame in an A/B of the same older build ([details](#the-patched-wineserver)). Without it the game is unusable. |
-| 🖱️ **One-click launcher** | A GTK4 launcher for the game's own F1 graphics menu, with a **"Best for this laptop"** button that applies the measured best settings. It launches the game in one click; it does **not** install anything ([installation](docs/installation.md)). |
+| 🖱️ **One-click launcher** | A GTK4 launcher for the game's own F1 graphics menu, with an **"Optimised Settings"** button that reads this machine's CPU, GPU, RAM and power state and picks settings for it, starting from the measured best on the reference laptop. It launches the game in one click; it does **not** install anything ([installation](docs/installation.md)). |
 | 📏 **Everything measured, negatives included** | A 14-configuration settings sweep with screenshots, and write-ups of experiments that did **not** pay off. See [docs/linux](docs/linux/). |
 | 🎛️ **Controllers** | DualShock 4 is read straight from HID, over USB or Bluetooth, with rumble, and is **verified** in play. DualSense uses the same reader ([controller notes](#controllers)). |
 
@@ -87,7 +87,7 @@ flowchart LR
     B -.->|"Streamline + dxvk-nvapi"| F["DLSS upscale<br/>540p to 1080p"]
     F --> E
     B <-->|"patched wineserver<br/>views indexed by address"| G["Wine server"]
-    L["protonida-launcher.py<br/>F1 settings, Best preset"] --> B
+    L["protonida-launcher.py<br/>F1 settings, Optimised preset"] --> B
 ```
 
 ## What is measured today
@@ -148,7 +148,7 @@ The full settings table and screenshots: [docs/linux/settings-sweep.md](docs/lin
 /usr/bin/python3 scripts/protonida-launcher.py
 ```
 
-Use the **system** Python (it has the GTK 4 bindings). Set *Game exe* in **Paths**, press **Best for this laptop**, then **Save** and **Launch**. On first start it builds shaders for a while. The intro movies play; tick **Skip the intro movies** in the launcher to skip them. See [step 9 of the guide](docs/installation.md#9-launch) for the app-menu entry and log locations.
+Use the **system** Python (it has the GTK 4 bindings). Set *Game exe* in **Paths**, press **Optimised Settings**, then **Save** and **Launch**. On first start it builds shaders for a while. The intro movies play; tick **Skip the intro movies** in the launcher to skip them. See [step 9 of the guide](docs/installation.md#9-launch) for the app-menu entry and log locations.
 
 ## Controllers
 
@@ -192,7 +192,7 @@ Negative results matter as much as wins. Tried, measured and left out: barrier n
 - [x] The title's own x86-64 code runs natively under Wine, with D3D12 on Vulkan through `vkd3d-proton`.
 - [x] A patched `wineserver` that indexes the title's ~29,000 memory views (CPU prep from ~950 ms to ~74 ms per frame).
 - [x] NVIDIA DLSS Super Resolution under Wine (Streamline).
-- [x] A one-click launcher with a **Best for this laptop** button, a Shaders page with a real preload progress bar, and a setting to skip the intro movies.
+- [x] A one-click launcher with an **Optimised Settings** button that adapts to the hardware, a Shaders page with a real preload progress bar, and a setting to skip the intro movies.
 - [x] DualShock 4 over USB and Bluetooth, with rumble: verified in play.
 - [x] A measured 14-configuration settings sweep, with the rejected experiments published too.
 - [x] SandBar and Darner/xmem fixes merged (v0.4.0), including the shader cache and save-game robustness fixes.
@@ -212,7 +212,7 @@ Issues and pull requests are welcome at [deynesdev/Protonida-NEXT](https://githu
 
 ## Credits
 
-Protonida-NEXT is the **Linux, Wine and NVIDIA** layer on a large body of other people's work. What is ours: the Linux run recipe and its install path, the patched `wineserver` and its build script, the DLSS-under-Wine setup, the launcher, the Wine-specific benchmarking and the settings sweep, the `BEST` preset, and the documentation of what helps and what does not. Everything else is the work of the people named in the full list.
+Protonida-NEXT is the **Linux, Wine and NVIDIA** layer on a large body of other people's work. What is ours: the Linux run recipe and its install path, the patched `wineserver` and its build script, the DLSS-under-Wine setup, the launcher, the Wine-specific benchmarking and the settings sweep, the Optimised Settings preset, and the documentation of what helps and what does not. Everything else is the work of the people named in the full list.
 
 Main foundations: **[SandBar-developer/VIctory-SandBar](https://github.com/SandBar-developer/VIctory-SandBar)** (the runtime this tree starts from and merges from), **[Marvisak/VIctory](https://github.com/Marvisak/VIctory)** (the loader, runtime services, D3D12 back end and shader recompiler), **[foxhound](https://github.com/readmet3xt-lab/foxhound)** and **[VIctory-NVIDIA](https://github.com/trustno1-coder/VIctory-NVIDIA)**, plus the forks, the Linux-side projects and the tools this depends on (`vkd3d-proton`, Wine, dxvk-nvapi, Proton, llvm-mingw, DirectXShaderCompiler, NVIDIA's Streamline/DLSS). The history of the tree is kept so each change stays attributed to its author.
 

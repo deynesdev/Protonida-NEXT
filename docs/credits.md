@@ -1,6 +1,6 @@
 # Credits
 
-Protonida-NEXT is the **Linux, Wine and NVIDIA** layer on a large body of other people's work. What is ours: the Linux run recipe and its install path, the patched `wineserver` and its build script, the DLSS-under-Wine setup, the launcher (`scripts/protonida-launcher.py`), the Wine-specific benchmarking and the settings sweep, the `BEST` preset, and the documentation of what helps and what does not. Everything else below is the work of the people named; the history of the tree is kept so each change stays attributed to its author.
+Protonida-NEXT is the **Linux, Wine and NVIDIA** layer on a large body of other people's work. What is ours: the Linux run recipe and its install path, the patched `wineserver` and its build script, the DLSS-under-Wine setup, the launcher (`scripts/protonida-launcher.py`), the Wine-specific benchmarking and the settings sweep, the Optimised Settings preset, and the documentation of what helps and what does not. Everything else below is the work of the people named; the history of the tree is kept so each change stays attributed to its author.
 
 **The base this repository is built on**
 - **[SandBar-developer/VIctory-SandBar](https://github.com/SandBar-developer/VIctory-SandBar)**: the runtime this repository starts from, including its memory model (the title's memory in the card's memory over resizable BAR), the F1 settings menu, DLSS/Streamline integration, the pipeline library and the ambient-lighting work. Protonida-NEXT tracks it and merges from it.

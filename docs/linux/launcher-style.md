@@ -41,7 +41,7 @@ Buttons are uppercase and tracked; everything else is sentence case.
 ## Colour
 
 - Night: `ground` `#0d0716`; panels are translucent violet (`glass` over the scene, `panel` for cards and text areas that must be readable).
-- **Hot pink (`accent`)**: Play, "Best for this laptop", the current page in the rail, the check mark and the progress bar. Nothing else.
+- **Hot pink (`accent`)**: Play, "Optimised Settings", the current page in the rail, the check mark and the progress bar. Nothing else.
 - **Cyan** is a ready or running dot, **sunset orange** a preloading dot, **red (`bad`)** Stop and errors.
 - Text is white with 74 % and 52 % steps.
 
@@ -55,7 +55,7 @@ The chip at the top left says what the launcher is doing: **Ready**, **Starting*
 
 ## Pages
 
-The rail's icons, top to bottom: Play (the hero), Graphics (the F1 menu's settings, Best, Save, extra switches), Shaders, Paths, Log.
+The rail's icons, top to bottom: Play (the hero), Graphics (the F1 menu's settings, Optimised Settings, Save, extra switches), Shaders, Paths, Log.
 
 **Shaders** shows the cache folder, what it holds (shaders, pipelines, translated title), when anything in it last changed, and the last preload made from this launcher; it has the real progress bar, **Preload all shaders**, **Open folder** and **Clear shader cache** (asks first; it runs the runtime's own `clear-shaders`, which keeps saves, settings and the translated title).
 
