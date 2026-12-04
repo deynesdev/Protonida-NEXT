@@ -13,7 +13,7 @@
 //! navigate, A to select, and B to go back.
 //!
 //! The settings are read once at start, so a change is saved at once (as well as by the save
-//! lines) to the file `VICTORY_MENU_FILE` names (`victory-settings.txt`, applied at every
+//! lines) to the file `VICTORY_MENU_FILE` names (`sandbar-settings.txt`, applied at every
 //! start) and takes effect at the next start. The `VICTORY_MENU_...` settings are the launcher's
 //! own choices (DLSS mode, frame generation, frame rate, console, picture size), which it
 //! turns into the layer's switches; the others are the switches themselves.
@@ -445,7 +445,7 @@ fn about_item(var: &str) -> [&'static str; 3] {
         "VICTORY_VRAM_BUDGET_MB" => [
             "THE MOST VIDEO MEMORY THE GAME AIMS TO USE. LOWER LEAVES",
             "ROOM FOR OTHER APPS, BUT TEXTURES MAY LOAD LATER. AUTO:",
-            "WHAT WINDOWS SAYS THE CARD HAS.",
+            "WINDOWS' BUDGET; ON LINUX THE CARD LESS 2 GB OR A SIXTH.",
         ],
         PRESET => [
             "SETS RESOLUTION, CONSOLE, DLSS, RAY TRACING AND LIGHT AT",

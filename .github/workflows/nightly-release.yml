@@ -1,0 +1,186 @@
+name: Nightly release
+
+# Builds main every night and publishes it as the rolling prerelease `nightly`, but only when main
+# has changes the last nightly does not have and the CI `check` job passed on them. Then it rewrites
+# the "Latest nightly" block of README.md and pushes that one commit to main. The decision and the
+# notes live in scripts/nightly-release.sh. Plain shell and gh only: no third-party release actions.
+#
+# 01:00 UTC is 02:00 in Poland in winter (03:00 in summer). Scheduled runs can start a little late.
+# A pull request that changes this workflow or its script runs the build and packaging only, so the
+# change is proven before it is merged; nothing is published from a pull request.
+on:
+  schedule:
+    - cron: "0 1 * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Build and publish even if main has nothing new since the last nightly (CI must still be green)"
+        type: boolean
+        default: false
+  pull_request:
+    paths:
+      - .github/workflows/nightly-release.yml
+      - scripts/nightly-release.sh
+
+permissions:
+  contents: write
+  checks: read
+
+concurrency:
+  group: nightly-release-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  LLVM_MINGW: llvm-mingw-20261117-ucrt-ubuntu-22.04-x86_64
+  LLVM_MINGW_URL: https://github.com/mstorsjo/llvm-mingw/releases/download/20261117/llvm-mingw-20261117-ucrt-ubuntu-22.04-x86_64.tar.xz
+  DXC_URL: https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.9.2609/dxc_2026_09_29.zip
+  TARGET: x86_64-pc-windows-gnullvm
+
+jobs:
+  nightly:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PUBLISH: ${{ github.event_name != 'pull_request' && 'true' || 'false' }}
+      FORCE: ${{ github.event_name == 'workflow_dispatch' && inputs.force && 'true' || 'false' }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || 'main' }}
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Decide whether to build
+        id: plan
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --quiet --force origin main:refs/remotes/origin/main 'refs/tags/*:refs/tags/*'
+          if [ "$PUBLISH" = true ]; then
+            out=$(MAIN_REF=origin/main scripts/nightly-release.sh plan)
+          else
+            # A pull request: plan against main for the log, but always build its own head.
+            out=$(MAIN_REF=origin/main FORCE=true scripts/nightly-release.sh plan || true)
+            out=$(sed -e '/^build=/d' -e '/^target=/d' <<<"$out"; echo "build=true"; echo "target=$(git rev-parse HEAD)")
+          fi
+          echo "$out"
+          echo "$out" >>"$GITHUB_OUTPUT"
+          echo "date=$(date -u +%Y-%m-%d)" >>"$GITHUB_OUTPUT"
+          reason=$(sed -n 's/^reason=//p' <<<"$out")
+          echo "### Nightly release: $(grep -q '^build=true' <<<"$out" && echo build || echo skip)" >>"$GITHUB_STEP_SUMMARY"
+          echo "$reason" >>"$GITHUB_STEP_SUMMARY"
+
+      - name: Check out the commit to build
+        if: steps.plan.outputs.build == 'true'
+        run: git checkout --quiet --detach "${{ steps.plan.outputs.target }}"
+
+      - name: Toolchains (Rust from rust-toolchain.toml, llvm-mingw, DXC)
+        if: steps.plan.outputs.build == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install
+          rustup target add "$TARGET"
+          mkdir -p "$RUNNER_TEMP/tc"
+          curl -fsSL --retry 3 "$LLVM_MINGW_URL" | tar -xJ -C "$RUNNER_TEMP/tc"
+          echo "$RUNNER_TEMP/tc/$LLVM_MINGW/bin" >>"$GITHUB_PATH"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/dxc.zip" "$DXC_URL"
+          # The zip stores Windows paths (bin\\x64\\...): unzip warns and exits 1, so check the files instead.
+          unzip -q -o -j "$RUNNER_TEMP/dxc.zip" '*x64*dxcompiler.dll' '*x64*dxil.dll' -d "$RUNNER_TEMP/dxc" || true
+          test -s "$RUNNER_TEMP/dxc/dxcompiler.dll" && test -s "$RUNNER_TEMP/dxc/dxil.dll"
+
+      - uses: Swatinem/rust-cache@v2
+        if: steps.plan.outputs.build == 'true'
+        with:
+          key: nightly-gnullvm
+
+      - name: Build victory.exe
+        if: steps.plan.outputs.build == 'true'
+        run: cargo build --release --locked --target "$TARGET" -p victory
+
+      - name: Package
+        if: steps.plan.outputs.build == 'true'
+        id: pkg
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha=${{ steps.plan.outputs.target }}
+          name="protonida-next-nightly-${{ steps.plan.outputs.date }}-${sha:0:7}"
+          dir="$RUNNER_TEMP/$name"
+          mkdir -p "$dir"
+          cp "target/$TARGET/release/victory.exe" "$dir/"
+          cp "$RUNNER_TEMP/dxc/dxcompiler.dll" "$RUNNER_TEMP/dxc/dxil.dll" "$dir/"
+          cp "$RUNNER_TEMP/tc/$LLVM_MINGW/x86_64-w64-mingw32/bin/libunwind.dll" "$dir/"
+          # The same files a vX.Y.Z release carries besides the binaries (nothing from the game).
+          cp --parents LICENSE README.md packaging/protonida-next.desktop native/wineserver/index-views-by-address.patch \
+            scripts/protonida-launcher.py scripts/build-wineserver.sh scripts/get-nvidia-dlss.sh \
+            tools/wake-race.c tools/wake-race.sh "$dir/"
+          cp --parents docs/linux/*.md "$dir/"
+          echo "Built from commit $sha on ${{ steps.plan.outputs.date }}, $TARGET, release." >"$dir/NIGHTLY.txt"
+          (cd "$dir" && find . -type f ! -name SHA256SUMS -printf '%P\n' | sort | xargs -d '\n' sha256sum >SHA256SUMS)
+          tar -C "$RUNNER_TEMP" -cJf "$RUNNER_TEMP/$name-linux-x86_64.tar.xz" "$name"
+          (cd "$RUNNER_TEMP" && sha256sum "$name-linux-x86_64.tar.xz" >"$name-linux-x86_64.tar.xz.sha256")
+          echo "tarball=$RUNNER_TEMP/$name-linux-x86_64.tar.xz" >>"$GITHUB_OUTPUT"
+          ls -l "$RUNNER_TEMP/$name-linux-x86_64.tar.xz"
+          tar -tJvf "$RUNNER_TEMP/$name-linux-x86_64.tar.xz"
+
+      - name: Release notes
+        if: steps.plan.outputs.build == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha=${{ steps.plan.outputs.target }}
+          scripts/nightly-release.sh notes "${{ steps.plan.outputs.base }}" "$sha" >"$RUNNER_TEMP/changes.md"
+          [ -s "$RUNNER_TEMP/changes.md" ] || echo "- No new changes; rebuilt by hand." >"$RUNNER_TEMP/changes.md"
+          {
+            echo "Automatic nightly build of \`main\` at \`${sha:0:7}\` (${{ steps.plan.outputs.date }}). CI (clippy and the test suite) passed on this commit; it has **not** been tested on hardware. For a tested build use the latest \`vX.Y.Z\` release."
+            echo
+            echo "## Changes since the previous nightly or release"
+            echo
+            cat "$RUNNER_TEMP/changes.md"
+            echo
+            echo "## Contents"
+            echo
+            echo "\`victory.exe\` ($TARGET, release), Microsoft's \`dxcompiler.dll\` and \`dxil.dll\`, llvm-mingw's \`libunwind.dll\`, the launcher, the wineserver patch and its build script, the Linux notes and a \`SHA256SUMS\` file. No game files and no NVIDIA SDK: \`scripts/get-nvidia-dlss.sh\` fetches DLSS. The first start builds every shader; preload them before judging the speed."
+          } >"$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md" >>"$GITHUB_STEP_SUMMARY"
+
+      - name: Publish the nightly prerelease
+        if: steps.plan.outputs.build == 'true' && env.PUBLISH == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha=${{ steps.plan.outputs.target }}
+          tarball=${{ steps.pkg.outputs.tarball }}
+          gh release delete nightly --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes 2>/dev/null || true
+          git push --quiet origin :refs/tags/nightly 2>/dev/null || true
+          gh release create nightly "$tarball" "$tarball.sha256" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$sha" \
+            --prerelease --latest=false \
+            --title "Nightly ${{ steps.plan.outputs.date }} (${sha:0:7})" \
+            --notes-file "$RUNNER_TEMP/notes.md"
+
+      - name: Update the README's nightly block
+        if: steps.plan.outputs.build == 'true' && env.PUBLISH == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          export NIGHTLY_DATE=${{ steps.plan.outputs.date }} NIGHTLY_SHA=${{ steps.plan.outputs.target }}
+          export NIGHTLY_URL="https://github.com/$GITHUB_REPOSITORY/releases/tag/nightly"
+          export NIGHTLY_CHANGES="$RUNNER_TEMP/changes.md"
+          for attempt in 1 2 3; do
+            git fetch --quiet origin main
+            git checkout --quiet --force -B nightly-readme origin/main
+            scripts/nightly-release.sh readme README.md
+            if git diff --quiet; then echo "README already up to date"; exit 0; fi
+            git commit --quiet -am "docs: nightly build notes for ${NIGHTLY_SHA:0:7} [skip ci]"
+            git push origin HEAD:main && exit 0
+            sleep $((attempt * 5))
+          done
+          echo "::error::could not push the README update to main"
+          exit 1

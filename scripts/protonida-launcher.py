@@ -3,8 +3,9 @@
 
 Starts `victory.exe play` under Wine (own prefix, the
 patched wineserver, vkd3d-proton, a memory cap), and writes the game's
-own F1 settings file (`victory-settings.txt` in VICTORY_HOME) first, so graphics
-can be chosen here or in game with F1.
+own F1 settings file (`sandbar-settings.txt` in VICTORY_HOME, the one `victory play`
+reads) first, so graphics can be chosen here or in game with F1. What F1 saved there is read
+back when the launcher starts, so the next launch does not undo it.
 
 `--write-settings-only` writes the settings file from the saved config and exits.
 """
@@ -25,7 +26,9 @@ HOME = Path.home()
 REPO = Path(__file__).resolve().parents[1]
 BASE = HOME / ".local" / "share" / "protonida-next"
 CONFIG = HOME / ".config" / "protonida-next" / "launcher.json"
-SETTINGS_NAME = "victory-settings.txt"
+# The file `victory play` reads at every start and the F1 menu saves to (apps/victory/src/play.rs, home/"sandbar-settings.txt").
+# Until 2026-12-04 the launcher wrote "victory-settings.txt", which nothing reads, so its settings never reached the game.
+SETTINGS_NAME = "sandbar-settings.txt"
 
 # The one table every size, radius and colour of the window comes from (build_css); the same numbers
 # are written down in docs/linux/launcher-style.md. Change a look here, nowhere else.
@@ -178,10 +181,12 @@ def optimised_settings(hw: dict, dlss: bool) -> tuple[dict, list[str]]:
         why.append("DLSS off, Series S at 1280x720: " + ("no RTX card found." if not hw["rtx"] else "Streamline or nvapi is missing."))
     else:
         why.append("Series S 960x540 with DLSS performance: the measured best on an RTX laptop.")
+    # Video memory stays at Auto on every card: under Wine Auto keeps 2 GB or a sixth of the card free (6 GB cards get 4 GB),
+    # which a fixed limit here would only get wrong for some card size.
     if hw["vram_gb"] is not None and hw["vram_gb"] < 6:
-        # GUESS: the sweep used 4.5-5 GB of the 4050's 6 GB at these settings.
-        cfg.update(VICTORY_VRAM_BUDGET_MB="4096", VICTORY_LEAVE_OUT="731a39171b568298")
-        why.append(f"Video memory limit 4 GB and heat haze left out: only {hw['vram_gb']} GB on the card (a guess, not measured).")
+        # GUESS: the heat haze costs video memory a card under 6 GB is short of.
+        cfg["VICTORY_LEAVE_OUT"] = "731a39171b568298"
+        why.append(f"Heat haze left out: only {hw['vram_gb']} GB on the card (a guess, not measured).")
     if hw["ram_gb"] is not None and hw["ram_gb"] < 24:
         # GUESS: the game ran well under the 20 GB cap on 30 GB; below 24 GB keep 6 GB for the desktop and Wine.
         cfg["memory_max_gb"] = str(max(8, hw["ram_gb"] - 6))
@@ -249,7 +254,29 @@ def load_config() -> dict:
         cfg.update(json.loads(CONFIG.read_text()))
     except (OSError, ValueError):
         pass
+    cfg.update(read_settings(cfg))
     return cfg
+
+
+def read_settings(cfg: dict) -> dict:
+    """The launcher's keys as the game's settings file holds them: F1 saves there, so it is newer than launcher.json.
+    Only values the Graphics page can show are taken."""
+    try:
+        text = (Path(cfg["home_dir"]) / SETTINGS_NAME).read_text(errors="replace")
+    except OSError:
+        return {}
+    return parse_settings(text)
+
+
+def parse_settings(text: str) -> dict:
+    choices = {key: {c[0] for c in options} for _, key, options in ROWS}
+    got = {}
+    for line in text.splitlines():
+        key, sep, value = line.partition("=")
+        key, value = key.strip(), value.strip()
+        if sep and key in choices and value in choices[key]:
+            got[key] = value
+    return got
 
 
 def save_config(cfg: dict) -> None:
@@ -261,16 +288,23 @@ def wine_path(p: str) -> str:
     return "Z:" + str(p).replace("/", "\\")
 
 
-def has_streamline(cfg: dict) -> bool:
+def streamline_dir(cfg: dict) -> Path | None:
+    """The folder holding NVIDIA's Streamline DLLs (sl.interposer.dll), or None. The runtime looks only in
+    VICTORY_STREAMLINE_DIR, <VICTORY_HOME>/nvidia-sdk/Streamline/bin/x64 and beside victory.exe (play.rs, streamline_dir),
+    so prepare passes this folder in VICTORY_STREAMLINE_DIR: without it the game turned DLSS off (laptop, 2026-12-04)."""
     roots = [Path(cfg["runtime"]).parent / "nvidia-sdk", Path(cfg["xcl_home"]) / "nvidia-sdk"]
     for root in roots:
         if root.is_dir():
             for dirpath, dirs, files in os.walk(root):
                 if "sl.interposer.dll" in files:
-                    return True
+                    return Path(dirpath)
                 if len(Path(dirpath).relative_to(root).parts) >= 4:
                     dirs.clear()
-    return False
+    return None
+
+
+def has_streamline(cfg: dict) -> bool:
+    return streamline_dir(cfg) is not None
 
 
 # DLSS under Wine needs NVIDIA's nvapi (dxvk-nvapi, as Proton ships it) and NGX (the driver's own Wine DLLs) in the
@@ -384,6 +418,9 @@ def prepare(cfg: dict, mode: str = "play") -> tuple[list[str], dict]:
         "VICTORY_CACHE_DIR": wine_path(cfg["cache_dir"]), "VICTORY_GAME_DIR": wine_path(str(Path(cfg["game_exe"]).parent)),
         "VICTORY_LOG": "info",
     })
+    sl_dir = streamline_dir(cfg)
+    if sl_dir is not None and not os.environ.get("VICTORY_STREAMLINE_DIR"):
+        env["VICTORY_STREAMLINE_DIR"] = wine_path(str(sl_dir))
     if not prefix_server_running(cfg["prefix"]):
         subprocess.Popen([cfg["wineserver"], "-p"], cwd="/", env={**os.environ, "WINEPREFIX": cfg["prefix"]},
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
@@ -401,7 +438,9 @@ def prepare(cfg: dict, mode: str = "play") -> tuple[list[str], dict]:
         return cmd + ["preload", wine_path(str(Path(cfg["game_exe"]).parent))], env
     cmd += ["play", wine_path(cfg["game_exe"]), "--dlss", "off", "--no-framegen-ready"]
     if cfg.get("skip_intro"):
-        cmd += ["--set", "VICTORY_SKIP_BINK=1"]
+        # `intro`, not `1`: `1` also skips movies shown during play, and the title then waits on the skipped movie and
+        # freezes (crates/victory-hle/src/modules/bink.rs). `intro` skips only the movies before the world is first drawn.
+        cmd += ["--set", "VICTORY_SKIP_BINK=intro"]
     if mode == "preload-play":
         cmd.append("--preload")
     for line in cfg.get("extra_sets", "").splitlines():
@@ -691,12 +730,23 @@ def self_test() -> int:
     assert got["VICTORY_MENU_DLSS"] == "off" and got["VICTORY_MENU_S_RES"] == "720"
     weak = dict(ref, gpu="AMD", nvidia=False, rtx=False, vram_gb=4, ram_gb=16, threads=6, on_battery=True)
     got, why = optimised_settings(weak, True)
-    assert got["VICTORY_MENU_DLSS"] == "off" and got["VICTORY_VRAM_BUDGET_MB"] == "4096" and got["memory_max_gb"] == "10"
+    assert got["VICTORY_MENU_DLSS"] == "off" and got["VICTORY_VRAM_BUDGET_MB"] == "" and got["memory_max_gb"] == "10"
     assert got["VICTORY_MENU_FPS"] == "30" and len(why) == 5, why
     unknown = {k: None for k in ref} | {"nvidia": False, "rtx": False, "laptop": False, "on_battery": False}
     assert optimised_settings(unknown, True)[0]["VICTORY_MENU_DLSS"] == "off"
     assert describe_hardware(unknown) == "unknown CPU · unknown GPU"
     detect_hardware()  # must not raise on any machine
+    assert SETTINGS_NAME == "sandbar-settings.txt"  # the file victory play reads (play.rs)
+    got = parse_settings("VICTORY_MENU_CONSOLE=series-x\r\nVICTORY_MENU_DLSS=bogus\r\nVICTORY_PAD_BUTTONS=x\r\n# note\r\nVICTORY_AMBIENT=\r\n")
+    assert got == {"VICTORY_MENU_CONSOLE": "series-x", "VICTORY_AMBIENT": ""}, got
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        sl = Path(tmp) / "xcl/nvidia-sdk/streamline-v2.14.16/bin/x64"
+        sl.mkdir(parents=True)
+        (sl / "sl.interposer.dll").write_bytes(b"")
+        probe = {"runtime": f"{tmp}/none/victory.exe", "xcl_home": f"{tmp}/xcl"}
+        assert streamline_dir(probe) == sl and wine_path(str(sl)).endswith("\\bin\\x64")
+        assert streamline_dir({"runtime": f"{tmp}/none/victory.exe", "xcl_home": f"{tmp}/none"}) is None
     print("self-test ok")
     return 0
 
