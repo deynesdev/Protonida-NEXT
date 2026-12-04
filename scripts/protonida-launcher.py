@@ -141,6 +141,7 @@ def default_config() -> dict:
     cfg.update(BEST)
     cfg["extra_sets"] = ""
     cfg["preload_first"] = cache_is_empty(cfg)
+    cfg["skip_intro"] = False
     return cfg
 
 
@@ -300,7 +301,9 @@ def prepare(cfg: dict, mode: str = "play") -> tuple[list[str], dict]:
     cmd = ["systemd-run", "--user", "--scope", "-q", "-p", f"MemoryMax={cfg['memory_max_gb']}G", "-p", "MemorySwapMax=0", "wine", cfg["runtime"]]
     if mode == "preload":
         return cmd + ["preload", wine_path(str(Path(cfg["game_exe"]).parent))], env
-    cmd += ["play", wine_path(cfg["game_exe"]), "--dlss", "off", "--no-framegen-ready", "--set", "VICTORY_SKIP_BINK=1"]
+    cmd += ["play", wine_path(cfg["game_exe"]), "--dlss", "off", "--no-framegen-ready"]
+    if cfg.get("skip_intro"):
+        cmd += ["--set", "VICTORY_SKIP_BINK=1"]
     if mode == "preload-play":
         cmd.append("--preload")
     for line in cfg.get("extra_sets", "").splitlines():
@@ -744,10 +747,12 @@ def run_gui() -> None:
             for b in (self.play_btn, custom_btn, self.stop_btn):
                 buttons.append(b)
             self.preload_first = Gtk.CheckButton(label="Make every shader before the game starts (about 20 minutes)")
+            self.skip_intro = Gtk.CheckButton(label="Skip the intro movies")
             self.preload_btn = css_class(Gtk.Button(label="PRELOAD ONLY"), "sm")
             self.preload_btn.connect("clicked", self.on_preload)
             foot = Gtk.Box(spacing=STYLE["s16"], valign=Gtk.Align.END, vexpand=True)
             foot.append(self.preload_first)
+            foot.append(self.skip_intro)
             foot.append(self.preload_btn)
             self.run_btns = [self.play_btn, self.preload_btn]
             heroes = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=STYLE["s8"], valign=Gtk.Align.CENTER, vexpand=True)
@@ -950,6 +955,7 @@ def run_gui() -> None:
                 entry.set_text(str(cfg.get(key, "")))
             self.extra.get_buffer().set_text(cfg.get("extra_sets", ""))
             self.preload_first.set_active(bool(cfg.get("preload_first", False)))
+            self.skip_intro.set_active(bool(cfg.get("skip_intro", False)))
             self.applying = False
             self.refresh_summary()
             self.update_background()
@@ -962,6 +968,7 @@ def run_gui() -> None:
             buf = self.extra.get_buffer()
             self.cfg["extra_sets"] = buf.get_text(buf.get_start_iter(), buf.get_end_iter(), False)
             self.cfg["preload_first"] = self.preload_first.get_active()
+            self.cfg["skip_intro"] = self.skip_intro.get_active()
             return self.cfg
 
         def on_row(self, drop, _pspec, key):
