@@ -23,6 +23,7 @@ The few looks Adwaita does not give live in one table, `STYLE` in `scripts/proto
 | `tag`, `track_wide` | 12, 1.6 | the line above the name |
 | `on_banner`, `shade_top`, `shade_bottom` | white, a shade to 62 % black | banner text, and the shade that keeps it readable over any picture |
 | `dot`, `r_round` | 8, round | the state dot in the header bar |
+| `w_action`, `h_action`, `action_text` | 220, 52, 17 | the Play / Stop button (one size, so the swap moves nothing) |
 | `play_from`, `play_to`, `stop_from`, `stop_to`, `on_action` | sunset orange to pink, night violet, white | Play (the sunset) and Stop (the night sky), taken from the banner; other buttons are stock Adwaita |
 | `s6` … `s36` | Adwaita's 6 px grid | margins and spacing |
 
@@ -38,4 +39,4 @@ The header bar's start shows what the launcher is doing: **Ready**, **Starting**
 
 ## Pages
 
-**Play** (banner, Play / Customize / Stop, start options, shader cache size), **Graphics** (Optimised Settings, the F1 menu's settings, extra `--set` switches), **Shaders** (cache folder with an open button, what it holds, when it last changed, the last preload; Preload All Shaders and Clear Shader Cache), **Paths**, **Log**. Save in the header bar keeps the graphics settings and paths and writes the game's settings file.
+**Play** (banner; one big Play button in the middle that turns into Stop while the game or a preload runs, also when the game was started before the launcher opened; Customize under it; start options, shader cache size), **Graphics** (Optimised Settings, the F1 menu's settings, extra `--set` switches), **Shaders** (cache folder with an open button, what it holds, when it last changed, the last preload; Preload All Shaders and Clear Shader Cache), **Paths**, **Log**. Save in the header bar keeps the graphics settings and paths and writes the game's settings file.

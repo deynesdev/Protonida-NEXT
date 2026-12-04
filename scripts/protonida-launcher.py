@@ -40,6 +40,8 @@ STYLE = {
     "s6": 6, "s12": 12, "s18": 18, "s24": 24, "s36": 36,
     # The name on the banner, the line above it, the state dot.
     "hero": 60, "tag": 12, "dot": 8,
+    # The Play / Stop button: one size, so swapping them does not move anything.
+    "w_action": 220, "h_action": 52, "action_text": 17,
     "font_hero": "Montserrat, Cantarell, sans-serif",
     "track_hero": 2, "track_wide": 1.6,
     # Text on the banner, and the shade under it so it stays readable over any picture.
@@ -499,7 +501,7 @@ def build_css() -> str:
 .dot.ready, .dot.running {{ background: @success_color; }}
 .dot.preloading {{ background: @warning_color; }}
 .dot.bad {{ background: @error_color; }}
-button.play, button.stop {{ background-color: transparent; color: {t['on_action']}; }}
+button.play, button.stop {{ background-color: transparent; color: {t['on_action']}; font-size: {t['action_text']}px; font-weight: 800; }}
 button.play {{ background-image: linear-gradient(135deg, {t['play_from']}, {t['play_to']}); }}
 button.stop {{ background-image: linear-gradient(135deg, {t['stop_from']}, {t['stop_to']}); }}
 button.play:hover, button.stop:hover {{ filter: brightness(1.1); }}
@@ -834,13 +836,20 @@ def run_gui() -> None:
             text.append(self.summary)
             banner.add_overlay(text)
 
+            # Play and Stop share one spot: Stop takes Play's place while the game (or a preload) runs. Customize sits below.
             self.play_btn = pill("Play", "play", handler=self.on_launch)
-            self.play_btn.set_size_request(160, -1)
-            custom_btn = pill("Customize", handler=lambda _b: self.stack.set_visible_child_name("graphics"))
             self.stop_btn = pill("Stop", "stop", handler=self.on_stop)
-            buttons = Gtk.Box(spacing=STYLE["s12"], halign=Gtk.Align.CENTER)
-            for b in (self.play_btn, custom_btn, self.stop_btn):
-                buttons.append(b)
+            self.action = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE, halign=Gtk.Align.CENTER)
+            for b in (self.play_btn, self.stop_btn):
+                b.set_valign(Gtk.Align.FILL)
+            self.action.add_named(self.play_btn, "play")
+            self.action.add_named(self.stop_btn, "stop")
+            self.action.set_size_request(STYLE["w_action"], STYLE["h_action"])
+            custom_btn = pill("Customize", "flat", handler=lambda _b: self.stack.set_visible_child_name("graphics"))
+            custom_btn.set_halign(Gtk.Align.CENTER)
+            buttons = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=STYLE["s6"], halign=Gtk.Align.CENTER)
+            buttons.append(self.action)
+            buttons.append(custom_btn)
             self.progress = Gtk.ProgressBar(visible=False, hexpand=True)
             self.status = css_class(Gtk.Label(label="Ready. Settings apply on the next start; shaders are made once and kept.",
                                               wrap=True, justify=Gtk.Justification.CENTER), "dim-label")
@@ -935,7 +944,13 @@ def run_gui() -> None:
             self.apply(self.cfg)
             self.stack.set_visible_child_name("play")
             self.refresh_cache()
+            if prefix_server_running(self.cfg["prefix"]):  # a game started before this window opened can still be stopped
+                self.show_running(True)
+                self.set_state("running", "Running")
             self.play_btn.grab_focus()
+
+        def show_running(self, running):
+            self.action.set_visible_child_name("stop" if running else "play")
 
         def toast(self, text):
             self.toasts.add_toast(Adw.Toast(title=GLib.markup_escape_text(text), timeout=3))
@@ -1131,6 +1146,7 @@ def run_gui() -> None:
                 self.set_state("preloading", "Preloading")
                 self.show_progress(None, "Starting the preload… (Stop keeps what is done)")
             self.mode, self.began = mode, time.monotonic()
+            self.show_running(True)
             self.proc = start_and_watch(cmd, env, lambda l: GLib.idle_add(self.on_line, l),
                                         lambda c: GLib.idle_add(self.on_exit, c))
 
@@ -1158,6 +1174,7 @@ def run_gui() -> None:
             if self.mode == "preload" and code == 0 and not self.recorded:
                 self.record_preload((time.monotonic() - self.began) / 60)
             self.mode, self.recorded = None, False
+            self.show_running(False)
             for b in self.run_btns:
                 b.set_sensitive(True)
             self.status.set_label(f"Ended (exit {code}).")
@@ -1172,6 +1189,9 @@ def run_gui() -> None:
             subprocess.run([self.cfg["wineserver"], "-k"], env={**os.environ, "WINEPREFIX": self.cfg["prefix"]},
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             self.status.set_label("Stopped.")
+            if not self.proc:  # nothing of ours to wait for (a game started elsewhere): back to Play now
+                self.show_running(False)
+                self.set_state("ready", "Ready")
 
     app = Adw.Application(application_id="dev.protonida.NextLauncher")
     app.connect("activate", lambda a: Window(a).present())
