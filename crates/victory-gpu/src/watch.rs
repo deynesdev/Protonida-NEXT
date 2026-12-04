@@ -162,6 +162,7 @@ pub(crate) fn own(start: usize, len: usize) -> bool {
     }
     let mut owned = OWNED.write().unwrap_or_else(|e| e.into_inner());
     owned.push((start / PAGE, (start + len) / PAGE));
+    OWNED_GEN.fetch_add(1, std::sync::atomic::Ordering::Release);
     true
 }
 
@@ -169,12 +170,48 @@ pub(crate) fn own(start: usize, len: usize) -> bool {
 pub(crate) fn disown(start: usize) {
     let mut owned = OWNED.write().unwrap_or_else(|e| e.into_inner());
     owned.retain(|r| r.0 != start / PAGE);
+    OWNED_GEN.fetch_add(1, std::sync::atomic::Ordering::Release);
+}
+
+/// [`OWNED`]'s changes, counted: raised under its write lock by [`own`] and
+/// [`disown`], so a thread's copy ([`OWNED_SEEN`]) read under the read lock
+/// after a load of this count is at least as new as the count.
+static OWNED_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+crate::hot_local::hot_local! {
+    /// This thread's copy of [`OWNED`] and the [`OWNED_GEN`] it was taken at
+    /// (`hot_local!`: on the GNU targets `thread_local!` would put back a
+    /// shared locked counter in every look).
+    static OWNED_SEEN: std::cell::RefCell<(u64, Vec<(usize, usize)>)> =
+        const { std::cell::RefCell::new((0, Vec::new())) };
 }
 
 /// Whether the pages `[first, last)` lie in one range that is [`own`]ed.
+///
+/// Asked by nearly every look that a refresh copies nothing
+/// ([`nothing_new_with`]): thousands a frame, many on all threads at once
+/// in the sifts (`crate::host`). `OWNED` changes a handful of times a run,
+/// but every read of its lock writes the lock's word, one cache line all
+/// the sifting cores fought over. Read from the thread's own copy instead,
+/// taken again only when [`OWNED_GEN`] moved: one shared load that stays
+/// in every core's cache. A look racing an [`own`] or [`disown`] may see
+/// the list from just before it, as a read of the lock taken just before
+/// the write did.
 fn owned(first: usize, last: usize) -> bool {
-    let owned = OWNED.read().unwrap_or_else(|e| e.into_inner());
-    owned_in(&owned, first, last)
+    let generation = OWNED_GEN.load(std::sync::atomic::Ordering::Acquire);
+    if generation == 0 {
+        // Nothing was ever owned.
+        return false;
+    }
+    OWNED_SEEN.with_borrow_mut(|seen| {
+        if seen.0 != generation {
+            let owned = OWNED.read().unwrap_or_else(|e| e.into_inner());
+            seen.1.clear();
+            seen.1.extend_from_slice(&owned);
+            seen.0 = generation;
+        }
+        owned_in(&seen.1, first, last)
+    })
 }
 
 #[inline]
