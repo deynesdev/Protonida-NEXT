@@ -9,8 +9,9 @@
 # first kept as a tag named archive/<branch>. To bring one back:
 #   git push origin refs/tags/archive/<branch>:refs/heads/<branch>
 #
-# Only branch names and commit ids are read: no code from a pull request is checked out or run,
-# so pull_request_target is safe here.
+# Plain shell and the runner's own gh, with no third-party or marketplace actions, so the
+# repository's allowed-actions policy can't stop it from starting. Only branch names and commit
+# ids are read: no code from a pull request is checked out or run, so pull_request_target is safe.
 name: branch-cleanup
 on:
   pull_request_target:
@@ -29,86 +30,91 @@ permissions:
 concurrency:
   group: branch-cleanup
   cancel-in-progress: false
-env:
-  STALE_DAYS: '14'
 jobs:
   cleanup:
     runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      OWNER: ${{ github.repository_owner }}
+      EVENT: ${{ github.event_name }}
+      DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && 'true' || 'false' }}
+      PR_REF: ${{ github.event.pull_request.head.ref }}
+      PR_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+      STALE_DAYS: '14'
     steps:
-      - uses: actions/github-script@v7
-        with:
-          script: |
-            const { owner, repo } = context.repo;
-            const dryRun = context.eventName === 'workflow_dispatch' && `${context.payload.inputs?.dry_run}` !== 'false';
-            const staleMs = Number(process.env.STALE_DAYS) * 86400 * 1000;
-            const meta = (await github.rest.repos.get({ owner, repo })).data;
-            const main = meta.default_branch;
+      - name: Archive and delete unneeded branches
+        shell: bash
+        run: |
+          set -euo pipefail
+          main=$(gh api "repos/$REPO" --jq .default_branch)
+          now=$(date +%s)
+          [ "$DRY_RUN" = true ] && echo "Dry run: nothing will be changed."
 
-            // True when `sha` is already contained in the default branch.
-            async function inMain(sha) {
-              if (!sha) return false;
-              try {
-                const c = await github.rest.repos.compareCommitsWithBasehead({ owner, repo, basehead: `${main}...${sha}`, per_page: 1 });
-                return c.data.status === 'behind' || c.data.status === 'identical';
-              } catch (e) {
-                return false; // e.g. no common ancestor: keep an archive tag to be safe
-              }
-            }
+          # 0 when the commit is already contained in the default branch.
+          in_main() {
+            [ -n "${1:-}" ] || return 1
+            local s
+            s=$(gh api "repos/$REPO/compare/$main...$1?per_page=1" --jq .status 2>/dev/null) || return 1
+            [ "$s" = behind ] || [ "$s" = identical ]
+          }
 
-            async function remove(branch, sha, reason, archive) {
-              core.info(`${dryRun ? '[dry run] ' : ''}${archive ? 'archive + delete' : 'delete'} ${branch} (${reason})`);
-              if (dryRun) return;
-              if (archive) {
-                const ref = `tags/archive/${branch}`;
-                try {
-                  await github.rest.git.createRef({ owner, repo, ref: `refs/${ref}`, sha });
-                } catch (e) {
-                  if (e.status !== 422) throw e; // 422: tag exists, point it at the latest commit
-                  await github.rest.git.updateRef({ owner, repo, ref, sha, force: true });
-                }
-              }
-              try {
-                await github.rest.git.deleteRef({ owner, repo, ref: `heads/${branch}` });
-              } catch (e) {
-                if (e.status !== 422 && e.status !== 404) throw e; // already gone
-              }
-            }
+          remove() { # branch sha archive(yes/no) reason
+            local b=$1 sha=$2 archive=$3 why=$4 enc
+            if [ "$archive" = yes ]; then echo "archive + delete $b ($why)"; else echo "delete $b ($why)"; fi
+            [ "$DRY_RUN" = true ] && return 0
+            if [ "$archive" = yes ]; then
+              gh api -X POST "repos/$REPO/git/refs" -f "ref=refs/tags/archive/$b" -f "sha=$sha" >/dev/null 2>&1 \
+                || gh api -X PATCH "repos/$REPO/git/refs/tags/archive/$b" -f "sha=$sha" -F force=true >/dev/null
+            fi
+            enc=$(jq -rn --arg b "$b" '$b|@uri')
+            gh api -X DELETE "repos/$REPO/git/refs/heads/$enc" >/dev/null 2>&1 || echo "  (already gone)"
+          }
 
-            // Decide what to do with one branch, given the pull requests that used it as head.
-            async function handle(branch, sha, prs) {
-              if (branch === main) return;
-              if (prs.some(p => p.state === 'open')) { core.info(`keep ${branch} (open pull request)`); return; }
-              const merged = prs.find(p => p.merged_at && p.head.sha === sha);
-              const safe = (await inMain(sha)) || (merged && await inMain(merged.merge_commit_sha));
-              if (prs.length) {
-                const p = prs[0];
-                await remove(branch, sha, `pull request #${p.number} ${p.merged_at ? 'merged' : 'closed'}`, !safe);
-                return;
-              }
-              const commit = (await github.rest.repos.getCommit({ owner, repo, ref: sha })).data;
-              const when = new Date(commit.commit.committer.date);
-              if (Date.now() - when.getTime() < staleMs) { core.info(`keep ${branch} (recent commit, no pull request yet)`); return; }
-              await remove(branch, sha, `no pull request, last commit ${when.toISOString().slice(0, 10)}`, !safe);
-            }
+          handle() { # branch sha
+            local b=$1 sha=$2 prs open n state merged mc commit_date age safe=no
+            [ "$b" = "$main" ] && return 0
+            prs=$(gh api "repos/$REPO/pulls?state=all&per_page=100&head=$OWNER:$b" \
+              --jq 'sort_by(-.number)|map({number,state,merged:(.merged_at!=null),sha:.head.sha,mc:.merge_commit_sha})')
+            open=$(jq '[.[]|select(.state=="open")]|length' <<<"$prs")
+            if [ "$open" -gt 0 ]; then echo "keep $b (open pull request)"; return 0; fi
+            if in_main "$sha"; then safe=yes; fi
+            mc=$(jq -r --arg s "$sha" '[.[]|select(.merged and .sha==$s)][0].mc // empty' <<<"$prs")
+            if [ "$safe" = no ] && [ -n "$mc" ] && in_main "$mc"; then safe=yes; fi
+            local archive=yes; [ "$safe" = yes ] && archive=no
+            n=$(jq 'length' <<<"$prs")
+            if [ "$n" -gt 0 ]; then
+              read -r num merged < <(jq -r '.[0]|"\(.number) \(.merged)"' <<<"$prs")
+              state=closed; [ "$merged" = true ] && state=merged
+              remove "$b" "$sha" "$archive" "pull request #$num $state"
+              return 0
+            fi
+            commit_date=$(gh api "repos/$REPO/commits/$sha" --jq .commit.committer.date)
+            age=$(( (now - $(date -d "$commit_date" +%s)) / 86400 ))
+            if [ "$age" -lt "$STALE_DAYS" ]; then echo "keep $b (commit $age days ago, no pull request yet)"; return 0; fi
+            remove "$b" "$sha" "$archive" "no pull request, last commit $age days ago"
+          }
 
-            const prsFor = async (branch) => (await github.paginate(github.rest.pulls.list,
-              { owner, repo, state: 'all', head: `${owner}:${branch}`, per_page: 100 }))
-              .sort((a, b) => b.number - a.number);
+          if [ "$EVENT" = pull_request_target ]; then
+            [ "$PR_REPO" = "$REPO" ] || { echo "Branch is on a fork: not ours to delete."; exit 0; }
+            enc=$(jq -rn --arg b "$PR_REF" '$b|@uri')
+            info=$(gh api "repos/$REPO/branches/$enc" --jq '"\(.protected) \(.commit.sha)"' 2>/dev/null) \
+              || { echo "Branch $PR_REF is already gone."; exit 0; }
+            read -r protected sha <<<"$info"
+            [ "$protected" = true ] && { echo "keep $PR_REF (protected)"; exit 0; }
+            handle "$PR_REF" "$sha"
+            exit 0
+          fi
 
-            if (context.eventName === 'pull_request_target') {
-              const pr = context.payload.pull_request;
-              if (pr.head.repo?.full_name !== `${owner}/${repo}`) return; // fork: not ours to delete
-              let branch;
-              try {
-                branch = (await github.rest.repos.getBranch({ owner, repo, branch: pr.head.ref })).data;
-              } catch (e) { if (e.status === 404) return; throw e; }
-              if (branch.protected) return;
-              await handle(pr.head.ref, branch.commit.sha, await prsFor(pr.head.ref));
-              return;
-            }
-
-            const branches = await github.paginate(github.rest.repos.listBranches, { owner, repo, per_page: 100 });
-            for (const b of branches) {
-              if (b.name === main || b.protected) continue;
-              await handle(b.name, b.commit.sha, await prsFor(b.name));
-            }
+          # Collect every branch first, so deleting during the loop can't shift the pages.
+          rows=""; page=1
+          while :; do
+            chunk=$(gh api "repos/$REPO/branches?per_page=100&page=$page" --jq '.[]|"\(.protected) \(.commit.sha) \(.name)"')
+            [ -n "$chunk" ] || break
+            rows+="$chunk"$'\n'; page=$((page + 1))
+          done
+          while read -r -u 3 protected sha name; do
+            [ -n "${name:-}" ] || continue
+            [ "$protected" = true ] && continue
+            handle "$name" "$sha"
+          done 3<<<"$rows"
