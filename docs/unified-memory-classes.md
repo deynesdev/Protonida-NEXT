@@ -3,7 +3,8 @@
 On the console the CPU and the GPU share one memory. Here every title buffer has a host copy, and what
 shaders write into a copy is compared after the submission and merged back into title memory, where
 the title's CPU and other copies of the same bytes read it. These switches let the layer skip that for
-memory the title will not read back. All are off unless set.
+memory the title will not read back. All are off unless set, but `victory play` (and so the launchers)
+sets the measured set below by default since 2026-12-04 (`apps/victory/src/play.rs`).
 
 ## The classes
 

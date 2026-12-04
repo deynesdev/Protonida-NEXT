@@ -219,12 +219,19 @@ const SETTINGS: &[(&str, &str)] = &[
     // camera, frames over 100 ms 4.5 -> 3.2 %, the worst second's p95 210 -> 121 ms
     // (with the windows' table read-locked, shadow.rs `loose`).
     ("VICTORY_DYNAMIC_CHUNK", "256"),
-    // Not the #3838 copy-back classes (VICTORY_UNIFIED_BACK with WC_PIECES=2,
-    // WC_NO_BACK_PC=1, WC_NO_BACK_MIN_BYTES=1024; on in v2026.11.30.01): shader
-    // writes left on the card in write-combined memory pulled faces and hair
-    // to a point on every card, Series S and X, RT on and off (#4028 #4055
-    // #4012 #4024 #4038 #4058; none on .29.05), the fault the UNIFIED_ALIAS
-    // note in shadow.rs describes. Their gain was 1 fps.
+    // The #3838 copy-back classes: shader writes are copied back only for
+    // write-combined, coherent, CPU-only and unknown title memory, and small
+    // write-combined copies stay on the card. Off since v2026.11.30.01 for
+    // faces and hair pulled to a point (#4028 #4055 #4012 #4024 #4038 #4058);
+    // on again with the shared-range rule (VICTORY_UNIFIED_ALIAS, on by default
+    // under UNIFIED_BACK, shadow.rs). RTX 4050 Laptop under Wine, Series S 720p,
+    // DLSS off, 2026-12-04, main f8c7533: frame p50 72.0 ms off against 63.5 and
+    // 60.4 on, copy-back 16.8 -> 3.6 ms; faces, hair and the cutscene close-up
+    // checked in screenshots with the switches off and on, no fault.
+    ("VICTORY_UNIFIED_BACK", "wc,coherent,cpu-only,unknown"),
+    ("VICTORY_WC_PIECES", "2"),
+    ("VICTORY_WC_NO_BACK_PC", "1"),
+    ("VICTORY_WC_NO_BACK_MIN_BYTES", "1024"),
 ];
 
 /// Settings a start keeps from its surroundings; every other
@@ -1958,6 +1965,10 @@ VICTORY_MENU_ULTRA=1
                 ("VICTORY_WINDOW_TAILS", "1"),
                 ("VICTORY_STREAM_BOUND", "1"),
                 ("VICTORY_DYNAMIC_CHUNK", "256"),
+                ("VICTORY_UNIFIED_BACK", "wc,coherent,cpu-only,unknown"),
+                ("VICTORY_WC_PIECES", "2"),
+                ("VICTORY_WC_NO_BACK_PC", "1"),
+                ("VICTORY_WC_NO_BACK_MIN_BYTES", "1024"),
             ] {
                 assert_eq!(s.get(k).map(String::as_str), Some(v), "{profile}: {k}");
             }
