@@ -42,6 +42,8 @@ STYLE = {
     "hero": 60, "tag": 12, "dot": 8,
     # The Play / Stop button: one size, so swapping them does not move anything.
     "w_action": 220, "h_action": 52, "action_text": 17,
+    # The sidebar listing the pages.
+    "w_sidebar": 210,
     "font_hero": "Montserrat, Cantarell, sans-serif",
     "track_hero": 2, "track_wide": 1.6,
     # Text on the banner, and the shade under it so it stays readable over any picture.
@@ -799,24 +801,34 @@ def run_gui() -> None:
             provider.load_from_string(build_css())
             Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 
-            # A rounded Adwaita window: header bar with the page switcher, the pages below, toasts over everything.
+            # A rounded Adwaita window split like GNOME Settings: a sidebar with the pages listed top to bottom (and the
+            # launcher's state at its foot), the current page on the right, toasts over everything.
             self.stack = Adw.ViewStack(vexpand=True)
-            header = Adw.HeaderBar()
-            header.set_title_widget(Adw.ViewSwitcher(stack=self.stack, policy=Adw.ViewSwitcherPolicy.WIDE))
-            state = Gtk.Box(spacing=STYLE["s6"], valign=Gtk.Align.CENTER, margin_start=STYLE["s6"])
+            self.sidebar = css_class(Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE, vexpand=True), "navigation-sidebar")
+            self.sidebar.connect("row-selected", lambda _l, row: row and self.stack.set_visible_child_name(row.page))
+            state = Gtk.Box(spacing=STYLE["s6"], margin_start=STYLE["s18"], margin_end=STYLE["s18"], margin_bottom=STYLE["s18"])
             self.state_dot = css_class(Gtk.Box(valign=Gtk.Align.CENTER), "dot", "ready")
-            self.state_label = css_class(Gtk.Label(label="Ready"), "caption-heading")
+            self.state_label = css_class(Gtk.Label(label="Ready", xalign=0), "caption-heading")
             state.append(self.state_dot)
             state.append(self.state_label)
-            header.pack_start(state)
+            side = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            side.append(self.sidebar)
+            side.append(state)
+            side_view = Adw.ToolbarView(content=side)
+            side_view.add_top_bar(Adw.HeaderBar(show_end_title_buttons=False,
+                                                title_widget=Adw.WindowTitle(title="Protonida", subtitle=version())))
+            self.page_title = Adw.WindowTitle(title="Play")
+            header = Adw.HeaderBar(show_start_title_buttons=False, title_widget=self.page_title)
             self.save_btn = small("Save", handler=self.on_save)
             self.save_btn.set_tooltip_text("Keep the graphics settings and paths, and write the game's settings file")
             header.pack_end(self.save_btn)
-            view = Adw.ToolbarView()
+            view = Adw.ToolbarView(content=self.stack)
             view.add_top_bar(header)
-            view.set_content(self.stack)
-            self.toasts = Adw.ToastOverlay(child=view)
+            split = Adw.OverlaySplitView(sidebar=side_view, content=view, min_sidebar_width=STYLE["w_sidebar"],
+                                         max_sidebar_width=STYLE["w_sidebar"])
+            self.toasts = Adw.ToastOverlay(child=split)
             self.set_content(self.toasts)
+            self.stack.connect("notify::visible-child-name", lambda *_: self.on_page())
 
             # Play: the banner (the drawn scene, or your own picture set under Paths), the buttons, start options.
             banner = css_class(Gtk.Overlay(overflow=Gtk.Overflow.HIDDEN), "banner")
@@ -942,12 +954,29 @@ def run_gui() -> None:
 
             self.lines = []
             self.apply(self.cfg)
+            for name in ("play", "graphics", "shaders", "paths", "log"):
+                pg = self.stack.get_page(self.stack.get_child_by_name(name))
+                box = Gtk.Box(spacing=STYLE["s12"], margin_top=STYLE["s6"], margin_bottom=STYLE["s6"])
+                box.append(Gtk.Image(icon_name=pg.get_icon_name()))
+                box.append(Gtk.Label(label=pg.get_title(), xalign=0))
+                row = Gtk.ListBoxRow(child=box)
+                row.page = name
+                self.sidebar.append(row)
             self.stack.set_visible_child_name("play")
+            self.on_page()
             self.refresh_cache()
             if prefix_server_running(self.cfg["prefix"]):  # a game started before this window opened can still be stopped
                 self.show_running(True)
                 self.set_state("running", "Running")
             self.play_btn.grab_focus()
+
+        def on_page(self):
+            """Keeps the sidebar's selection and the header's title on the page shown (Customize jumps to Graphics)."""
+            name = self.stack.get_visible_child_name()
+            self.page_title.set_title(self.stack.get_page(self.stack.get_visible_child()).get_title())
+            row = next((r for r in self.sidebar if getattr(r, "page", None) == name), None)
+            if row and self.sidebar.get_selected_row() is not row:
+                self.sidebar.select_row(row)
 
         def show_running(self, running):
             self.action.set_visible_child_name("stop" if running else "play")
