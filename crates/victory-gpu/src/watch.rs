@@ -4401,7 +4401,7 @@ fn unguard(g: &mut Guards, blocks: &[usize]) {
                 VirtualProtect((from * BLOCK) as *const _, (to - from) * BLOCK, PAGE_READWRITE, &mut old)
             } != 0;
             let seen = UNGUARD_RUN_COUNT[usize::from(!done)].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            if seen % 5000 == 0 {
+            if seen.is_multiple_of(5000) {
                 tracing::info!(
                     "unguard runs (VICTORY_UNGUARD_RUNS): {} opened by one change, {} refused (last run {} blocks)",
                     UNGUARD_RUN_COUNT[0].load(std::sync::atomic::Ordering::Relaxed),
