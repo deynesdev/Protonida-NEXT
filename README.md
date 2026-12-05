@@ -97,7 +97,7 @@ flowchart LR
 | Setting | Frame time | fps | Picture |
 |---|---|---|---|
 | **Series S, 540p → 1080p, DLSS Performance** *(launcher Optimised Settings; v0.5.0 release tarball, preloaded, 2 runs, 2026-12-04, [notes](docs/releases/v0.5.0.md))* | **49.1-50.3 ms** | **19.9-20.4** | clean, a little crisper |
-| Series S, 720p, no DLSS *(v0.5.0 copy-back classes, 2026-12-04)* | 60.4-63.5 ms p50 | 15.7-16.6 | clean, soft |
+| Series S, 720p, no DLSS *(v0.5.0, copy-back classes on, 2026-12-04)* | 60.4-63.5 ms p50 | 15.7-16.6 | clean, soft |
 | Series S, 540p → 1080p, DLSS Performance *(v0.4.0, preloaded, 2 runs)* | 60.5-62.3 ms | 16.1-16.5 | before the launcher's settings and DLSS reached the game (#18) |
 | Series X, 1080p-1440p, no DLSS | 117 ms | 8.6 | sharpest that still runs |
 | Series X + DLSS Quality *(2026-12-03, 7 runs, before the 0.4.0 version bump)* | 105-305 ms p50 | 3-9.5 | **Experimental.** Starts and runs; no corrupted textures in any screenshot (2026-12-02: rainbow textures); **one device loss in 7 runs** and a 3 fps run: it sits at the 6 GB limit, avoid for play |
@@ -110,7 +110,7 @@ Per-frame stages from the runtime's frame log, Series S + DLSS, v0.5.0 nightly `
 | Stage | Median | Note |
 |---|---|---|
 | CPU "preparing" | ~34-38 ms | includes the host copies (13-17 ms, about 20 MB a frame) |
-| Copy-back | 3.8-4.9 ms | after the GPU work; was 11-24 ms before copy-back classes (#20) |
+| Copy-back | 3.8-4.9 ms | after the GPU work (classes on); was 11-24 ms before copy-back classes (#20) |
 | GPU | 0.7-1.7 ms | nearly idle |
 
 Inside preparing (about 36 ms), the biggest parts are front refreshes (~10.6-12 ms), mirror sends (~7.5 ms), the step walk (~5 ms), write-watch (~4.8 ms) and the last flush plus heap waits (~5 ms). The next step is a breakdown of the mirror sends.
@@ -208,7 +208,7 @@ Not repeated here because this tree already has them: retired objects dropped as
 - [x] A patched `wineserver` that indexes the title's ~29,000 memory views (CPU prep from ~950 ms to ~74 ms per frame).
 - [x] NVIDIA DLSS Super Resolution under Wine (Streamline).
 - [x] A one-click launcher with an **Optimised Settings** button that adapts to the hardware, a Shaders page with a real preload progress bar, and a setting to skip the intro movies.
-- [x] Copy-back classes on by default (#20): copy-back about 3x shorter (10 to 3.5 ms).
+- [x] Copy-back classes (#20): off by default again (chalky faces and black/missing walls on the laptop); opt in with `VICTORY_UNIFIED_BACK=wc,coherent,cpu-only,unknown VICTORY_WC_PIECES=2 VICTORY_WC_NO_BACK_PC=1 VICTORY_WC_NO_BACK_MIN_BYTES=1024`.
 - [x] Auto video memory limit (#16, #24): textures finish loading.
 - [x] DualShock 4 over USB and Bluetooth, with rumble: verified in play.
 - [x] A measured 14-configuration settings sweep, with the rejected experiments published too.
