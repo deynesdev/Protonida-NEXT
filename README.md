@@ -11,8 +11,6 @@
 [![Rust](https://img.shields.io/badge/Built%20with-Rust-orange?style=flat-square&logo=rust)](https://www.rust-lang.org/)
 [![License](https://img.shields.io/badge/License-GPL--3.0--or--later-blue?style=flat-square)](LICENSE)
 
-*No CPU emulation · measured, not guessed · one-click launcher (not one-click install) · rejected experiments are published too*
-
 </div>
 
 ---
