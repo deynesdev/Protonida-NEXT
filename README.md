@@ -113,6 +113,8 @@ Per-frame stages from the runtime's frame log, Series S + DLSS, v0.5.0 nightly `
 | Copy-back | 3.8-4.9 ms | after the GPU work; was 11-24 ms before copy-back classes (#20) |
 | GPU | 0.7-1.7 ms | nearly idle |
 
+Inside preparing (about 36 ms), the biggest parts are front refreshes (~10.6-12 ms), mirror sends (~7.5 ms), the step walk (~5 ms), write-watch (~4.8 ms) and the last flush plus heap waits (~5 ms). The next step is a breakdown of the mirror sends.
+
 The stage medians are separate columns of the frame log, so they do not have to sum to the frame time exactly. In these runs the GPU is nearly idle and the remaining gap to 30 fps is CPU-side memory work; that is where the next work goes.
 
 **These ~34-38 ms are not a continuation of the "950 ms → 74 ms" figure.** That pair is a stock-vs-patched `wineserver` A/B on an **older build** of the same effort (2026-11-29, different scenario and settings; its frame median was 220 ms). Today's figure is a later build with other settings. The two should not be read as one progression, and no claim is made about how much of the difference between 74 and ~36 ms comes from which change.
@@ -178,7 +180,7 @@ Streamline cannot see the NVIDIA GPU unless DXVK's nvapi layer and NVIDIA's NGX 
 The title maps its memory in 64 KiB pages, one Wine view each (~29,000). Stock `wineserver` scans every view of the process on each map and unmap (about 1 ms a call) and the game waits on it. The patch indexes views in a red-black tree keyed by address. In an A/B of the **same older build** (stock vs patched server, 2026-11-29, RTX 4050 Laptop, Wine 11.21, 2 patched runs against several stock runs), CPU preparing per frame went from ~950 ms to 74 ms and wineserver CPU from 0.85 to 0.05 core. That is the effect of the patch alone. It is **not** a step in a series with today's ~34-38 ms: that figure is a different, later build and scenario (see [how the frame time adds up](#how-the-frame-time-adds-up)). It is a patch to Wine, under Wine's LGPL-2.1-or-later.
 
 ### Measured and rejected
-Negative results matter as much as wins. Tried, measured and left out: barrier narrowing, guard-hot hysteresis, a placed Vulkan memory map in a patched Wine (no gain beyond noise), reordering block-fate sweeps, and the four jaxe ports (2026-12-04: p50 64-66 ms with them against 66-68 ms without, inside the noise). Also no gain beyond noise on the reference laptop (2026-12-04): landing one flight at a time (`VICTORY_RELAY_STEP`, #8), a lock-free owned-range check (#9), the faster front pass (`VICTORY_FRONT_FAST`), signalling the title's fence as soon as its bytes land, skipping pages known not written (`VICTORY_STALE_WRITTEN`: half the pages looked at, 19.15 against 19.35 fps), `WC_BAR` off, a 4096 MB video memory cap, and a smaller texture budget. The headline: **in these runs the GPU was not the bottleneck; CPU-side memory work was.**
+Negative results matter as much as wins. Tried, measured and left out: barrier narrowing, guard-hot hysteresis, a placed Vulkan memory map in a patched Wine (no gain beyond noise), reordering block-fate sweeps, and the four jaxe ports (2026-12-04: p50 64-66 ms with them against 66-68 ms without, inside the noise). Also no gain beyond noise on the reference laptop (2026-12-04): landing one flight at a time (`VICTORY_RELAY_STEP`, #8), a lock-free owned-range check (#9), the faster front pass (`VICTORY_FRONT_FAST`), signalling the title's fence as soon as its bytes land, skipping pages known not written (`VICTORY_STALE_WRITTEN`: half the pages looked at, 19.15 against 19.35 fps), `WC_BAR` off, a 4096 MB video memory cap, a smaller texture budget (`VICTORY_TEXTURE_BUDGET_MB`), more lists in flight before waiting (`VICTORY_LATE_WAIT_LISTS`), and the `performance` CPU governor. The headline: **in these runs the GPU was not the bottleneck; CPU-side memory work was.**
 
 ## Roadmap
 
@@ -189,7 +191,7 @@ Negative results matter as much as wins. Tried, measured and left out: barrier n
 
 **Next leads for 30 fps (from other builds, 2026-12-04).** Ideas taken from other public builds of the same title (the [BuildWatch](https://buildwatch.online/) and [PortWatch Lab](https://portwatch-vi.xyz/lab/) lists) that are not in this tree and not on the tried list above. They are in the order to try them: cheapest and best-evidenced first. Every number below is the other build's own, on other hardware and mostly on Windows; none is measured here yet. A lead is kept only with a measured gain on the reference laptop.
 
-1. [ ] **512 title lists in flight before waiting for the card** (`VICTORY_LATE_WAIT_LISTS=512`; the default is 256). Project Echidna: preparing 37.1 → 33.9 ms, same RAM. A setting only. *Confidence: medium.*
+1. [x] ~~**512 title lists in flight before waiting for the card**~~ Tried (`VICTORY_LATE_WAIT_LISTS=512`; the default is 256): no gain beyond noise here. Project Echidna: preparing 37.1 → 33.9 ms, same RAM.
 2. [x] ~~**Title processor numbers mapped core by core.**~~ Checked 2026-12-04, does not apply on the reference laptop: its `thread_siblings_list` reads `0-1` (a core's two threads side by side, as on Windows). Source: LINUX-NVIDIA-VI, where Linux put a core's second thread after all the first ones. Worth checking on other CPUs: `/sys/devices/system/cpu/cpu0/topology/thread_siblings_list` reading `0,N` means it applies.
 3. [x] ~~**A faster front pass**~~ Tried 2026-12-04: no gain beyond noise here. (`VICTORY_FRONT_FAST`): long copies claimed first, longest first, the rest in blocks counted once a claim. VIvidia: 49.5 → 37.3 ms a frame together with two changes this tree already has; its own share unknown. *Confidence: medium-low.*
 4. [x] ~~**Signal the title's fence once the bytes behind it have landed, and cut the guard work in the landing merge.**~~ Tried 2026-12-04 (relay-to-signal): no gain beyond noise here. LINUX-NVIDIA-VI: the title's thread spins on a fence the relay sets only after a whole landing (median 1.1 ms, p90 5.6 ms after the card is done); 13-24 ms of thread time a frame opening and noting write-watch guards. Builds on `VICTORY_RELAY_STEP`. *Confidence: medium-low.*
@@ -206,7 +208,8 @@ Not repeated here because this tree already has them: retired objects dropped as
 - [x] A patched `wineserver` that indexes the title's ~29,000 memory views (CPU prep from ~950 ms to ~74 ms per frame).
 - [x] NVIDIA DLSS Super Resolution under Wine (Streamline).
 - [x] A one-click launcher with an **Optimised Settings** button that adapts to the hardware, a Shaders page with a real preload progress bar, and a setting to skip the intro movies.
-- [x] Copy-back classes on by default (#20): copy-back about 3x shorter.
+- [x] Copy-back classes on by default (#20): copy-back about 3x shorter (10 to 3.5 ms).
+- [x] Auto video memory limit (#16, #24): textures finish loading.
 - [x] DualShock 4 over USB and Bluetooth, with rumble: verified in play.
 - [x] A measured 14-configuration settings sweep, with the rejected experiments published too.
 - [x] SandBar and Darner/xmem fixes merged (v0.4.0), including the shader cache and save-game robustness fixes.
