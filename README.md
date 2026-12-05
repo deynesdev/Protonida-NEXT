@@ -225,11 +225,11 @@ Not repeated here because this tree already has them: retired objects dropped as
 ### Latest nightly
 
 <!-- nightly:start -->
-**Latest nightly: [2026-12-04, `a690864`](https://github.com/deynesdev/Protonida-NEXT/releases/tag/nightly)**, built automatically from `main` after CI passed. Not tested on hardware; the tested release is the latest `vX.Y.Z`. New since the previous nightly or release:
+**Latest nightly: [2026-12-05, `c1b69ea`](https://github.com/deynesdev/Protonida-NEXT/releases/tag/nightly)**, built automatically from `main` after CI passed. Not tested on hardware; the tested release is the latest `vX.Y.Z`. New since the previous nightly or release:
 
-- Launcher: skip only the intro movies, not movies during play (#19, `65e9490`)
-- Copy-back classes on by default (#20, `951e430`)
-- Version 0.5.0 (#21, `a690864`)
+- Release workflow for tested nightlies, and v0.5.0 notes (#22, `c9a6a0e`)
+- Launcher: libadwaita look with a rounded window (#23, `3d8e454`)
+- Auto video memory limit: keep 1.5 GB free, not 2 GB (#24, `c1b69ea`)
 <!-- nightly:end -->
 
 ## Contributing
