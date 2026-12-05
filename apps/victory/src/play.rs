@@ -219,19 +219,10 @@ const SETTINGS: &[(&str, &str)] = &[
     // camera, frames over 100 ms 4.5 -> 3.2 %, the worst second's p95 210 -> 121 ms
     // (with the windows' table read-locked, shadow.rs `loose`).
     ("VICTORY_DYNAMIC_CHUNK", "256"),
-    // The #3838 copy-back classes: shader writes are copied back only for
-    // write-combined, coherent, CPU-only and unknown title memory, and small
-    // write-combined copies stay on the card. Off since v2026.11.30.01 for
-    // faces and hair pulled to a point (#4028 #4055 #4012 #4024 #4038 #4058);
-    // on again with the shared-range rule (VICTORY_UNIFIED_ALIAS, on by default
-    // under UNIFIED_BACK, shadow.rs). RTX 4050 Laptop under Wine, Series S 720p,
-    // DLSS off, 2026-12-04, main f8c7533: frame p50 72.0 ms off against 63.5 and
-    // 60.4 on, copy-back 16.8 -> 3.6 ms; faces, hair and the cutscene close-up
-    // checked in screenshots with the switches off and on, no fault.
-    ("VICTORY_UNIFIED_BACK", "wc,coherent,cpu-only,unknown"),
-    ("VICTORY_WC_PIECES", "2"),
-    ("VICTORY_WC_NO_BACK_PC", "1"),
-    ("VICTORY_WC_NO_BACK_MIN_BYTES", "1024"),
+    // Copy-back classes are off by default (2026-12-05: on the laptop they gave
+    // chalky faces and black/missing walls, fps not better; set
+    // VICTORY_UNIFIED_BACK=wc,coherent,cpu-only,unknown VICTORY_WC_PIECES=2
+    // VICTORY_WC_NO_BACK_PC=1 VICTORY_WC_NO_BACK_MIN_BYTES=1024 to turn them on).
 ];
 
 /// Settings a start keeps from its surroundings; every other
@@ -267,6 +258,10 @@ const KEPT: &[&str] = &[
     "VICTORY_MENU_MOUSE",
     "VICTORY_VEHICLE_AUTO_CENTER",
     "VICTORY_PROMPTS",
+    "VICTORY_UNIFIED_BACK",
+    "VICTORY_WC_PIECES",
+    "VICTORY_WC_NO_BACK_PC",
+    "VICTORY_WC_NO_BACK_MIN_BYTES",
 ];
 
 /// A `VICTORY_...` variable (in any case, as Windows reads the names) that is not a kept path.
@@ -1965,12 +1960,17 @@ VICTORY_MENU_ULTRA=1
                 ("VICTORY_WINDOW_TAILS", "1"),
                 ("VICTORY_STREAM_BOUND", "1"),
                 ("VICTORY_DYNAMIC_CHUNK", "256"),
-                ("VICTORY_UNIFIED_BACK", "wc,coherent,cpu-only,unknown"),
-                ("VICTORY_WC_PIECES", "2"),
-                ("VICTORY_WC_NO_BACK_PC", "1"),
-                ("VICTORY_WC_NO_BACK_MIN_BYTES", "1024"),
             ] {
                 assert_eq!(s.get(k).map(String::as_str), Some(v), "{profile}: {k}");
+            }
+            for k in [
+                "VICTORY_UNIFIED_BACK",
+                "VICTORY_WC_PIECES",
+                "VICTORY_WC_NO_BACK_PC",
+                "VICTORY_WC_NO_BACK_MIN_BYTES",
+            ] {
+                assert!(!s.contains_key(k), "{profile}: {k} should be off by default");
+                assert!(!stale_switch(k), "{k} should pass through from the environment");
             }
             assert!(s.contains_key("VICTORY_POOL_MIRROR"), "{profile}");
         }
