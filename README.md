@@ -5,7 +5,7 @@
 **Run an Xbox Series game on Linux through Wine: the title's own x86-64 code executes natively (no CPU emulation), with D3D12 on Vulkan via `vkd3d-proton` and optional NVIDIA DLSS. Tuned and measured on a 6 GB RTX 4050 Laptop.**
 
 [![Platform](https://img.shields.io/badge/Platform-Linux%20·%20Wine%20·%20vkd3d--proton-informational?style=flat-square&logo=linux&logoColor=white)](docs/installation.md)
-[![Status](https://img.shields.io/badge/Status-experimental%20·%20~16%20fps-orange?style=flat-square)](#project-status)
+[![Status](https://img.shields.io/badge/Status-experimental%20·%20~20%20fps-orange?style=flat-square)](#project-status)
 [![GPU](https://img.shields.io/badge/Tested-RTX%204050%20Laptop%206%20GB-76B900?style=flat-square&logo=nvidia&logoColor=white)](#what-is-measured-today)
 [![DLSS](https://img.shields.io/badge/DLSS-works%20under%20Wine-76B900?style=flat-square&logo=nvidia&logoColor=white)](#dlss-under-wine)
 [![Rust](https://img.shields.io/badge/Built%20with-Rust-orange?style=flat-square&logo=rust)](https://www.rust-lang.org/)
@@ -36,7 +36,7 @@
 
 | | Status |
 |---|---|
-| Current performance | **16.1-16.5 fps** (Series S, 540p → 1080p with DLSS Performance) |
+| Current performance | **19.9-20.4 fps**, about 50 ms a frame (v0.5.0, Series S, 540p → 1080p with DLSS Performance) |
 | Target | Steady 30 fps |
 | Tested GPU | RTX 4050 Laptop, 6 GB (one machine) |
 | Tested OS | Fedora 44 (Linux 7.2); other distributions unverified |
@@ -59,7 +59,7 @@ Labels used in this document: **Verified** = tested in an actual game session or
 
 The title's own x86-64 code runs natively under Wine: there is **no CPU emulation**, but this is not a native Linux port either. The runtime (`victory.exe`) still provides the console's services (high-level emulation of the console OS and APIs), recompiles the console shaders to DXIL, and sends the graphics calls to `vkd3d-proton` (D3D12 on Vulkan). Protonida-NEXT is that runtime **plus what is needed to make it work on Linux and NVIDIA**: the Wine setup, a patched `wineserver`, a working DLSS route, a launcher, and a body of measurements that says what helps and what does not.
 
-**The aim:** Series S picture quality at a steady 30 fps on a 6 GB RTX 4050 Laptop, the project's primary low-end performance target. **Today it runs at about 16 fps: playable-ish, not finished** (see [what is measured today](#what-is-measured-today)). Results on other hardware are not assumed.
+**The aim:** Series S picture quality at a steady 30 fps on a 6 GB RTX 4050 Laptop, the project's primary low-end performance target. **Today it runs at about 20 fps: playable-ish, not finished** (see [what is measured today](#what-is-measured-today)). Results on other hardware are not assumed.
 
 > **No game files, keys, dumps or assets are in this repository.** You need your own legally obtained copy of the title. Not affiliated with or endorsed by the title's developer or publisher, NVIDIA, Microsoft or Sony. See [docs/asset-policy.md](docs/asset-policy.md).
 
@@ -96,25 +96,26 @@ flowchart LR
 
 | Setting | Frame time | fps | Picture |
 |---|---|---|---|
-| Series S, 720p, no DLSS *(v0.4.0, shaders preloaded, 3 runs)* | 64-74 ms p50 | 13.5-15.6 | clean, soft |
-| **Series S, 540p → 1080p, DLSS Performance** *(launcher default; v0.4.0, preloaded, 2 runs)* | **60.5-62.3 ms** | **16.1-16.5** | clean, a little crisper (2026-12-02: 59.8 and 63.7 ms: unchanged) |
+| **Series S, 540p → 1080p, DLSS Performance** *(launcher Optimised Settings; v0.5.0 release tarball, preloaded, 2 runs, 2026-12-04, [notes](docs/releases/v0.5.0.md))* | **49.1-50.3 ms** | **19.9-20.4** | clean, a little crisper |
+| Series S, 720p, no DLSS *(v0.5.0 copy-back classes, 2026-12-04)* | 60.4-63.5 ms p50 | 15.7-16.6 | clean, soft |
+| Series S, 540p → 1080p, DLSS Performance *(v0.4.0, preloaded, 2 runs)* | 60.5-62.3 ms | 16.1-16.5 | before the launcher's settings and DLSS reached the game (#18) |
 | Series X, 1080p-1440p, no DLSS | 117 ms | 8.6 | sharpest that still runs |
 | Series X + DLSS Quality *(2026-12-03, 7 runs, before the 0.4.0 version bump)* | 105-305 ms p50 | 3-9.5 | **Experimental.** Starts and runs; no corrupted textures in any screenshot (2026-12-02: rainbow textures); **one device loss in 7 runs** and a 3 fps run: it sits at the 6 GB limit, avoid for play |
 | Any ray tracing | seconds per frame | 0.2-2 | **Unavailable** in practice: broken picture |
 
 ### How the frame time adds up
 
-Medians of the runtime's per-frame stages, Series S + DLSS (launcher check, late in the run: 55.8-63.4 ms per frame, [docs/linux/launcher-best-check.md](docs/linux/launcher-best-check.md)):
+Per-frame stages from the runtime's frame log, Series S + DLSS, v0.5.0 nightly `a690864` (2026-12-04, three intervals between 150 and 230 s of one run: 47.9-53.0 ms per frame):
 
 | Stage | Median | Note |
 |---|---|---|
-| CPU "preparing" | ~38-42 ms | includes the host copies (~18 ms) |
-| Copy-back | 11-24 ms | after the GPU work; reported as its own stage |
-| GPU | 0.4-4 ms | nearly idle |
+| CPU "preparing" | ~34-38 ms | includes the host copies (13-17 ms, about 20 MB a frame) |
+| Copy-back | 3.8-4.9 ms | after the GPU work; was 11-24 ms before copy-back classes (#20) |
+| GPU | 0.7-1.7 ms | nearly idle |
 
 The stage medians are separate columns of the frame log, so they do not have to sum to the frame time exactly. In these runs the GPU is nearly idle and the remaining gap to 30 fps is CPU-side memory work; that is where the next work goes.
 
-**These ~38-42 ms are not a continuation of the "950 ms → 74 ms" figure.** That pair is a stock-vs-patched `wineserver` A/B on an **older build** of the same effort (2026-11-29, different scenario and settings; its frame median was 220 ms). Today's figure is a later build with other settings. The two should not be read as one progression, and no claim is made about how much of the difference between 74 and ~40 ms comes from which change.
+**These ~34-38 ms are not a continuation of the "950 ms → 74 ms" figure.** That pair is a stock-vs-patched `wineserver` A/B on an **older build** of the same effort (2026-11-29, different scenario and settings; its frame median was 220 ms). Today's figure is a later build with other settings. The two should not be read as one progression, and no claim is made about how much of the difference between 74 and ~36 ms comes from which change.
 
 The full settings table and screenshots: [docs/linux/settings-sweep.md](docs/linux/settings-sweep.md). The launcher check: [docs/linux/launcher-best-check.md](docs/linux/launcher-best-check.md).
 
@@ -174,14 +175,14 @@ More: [docs/troubleshooting.md](docs/troubleshooting.md) and [docs/linux-proton.
 Streamline cannot see the NVIDIA GPU unless DXVK's nvapi layer and NVIDIA's NGX files are in the prefix and `DXVK_ENABLE_NVAPI=1` is set (otherwise it reports "no supported adapter, driver 0.0.0"). The launcher does all of that. Result (verified in the runs above): the title renders 960x540 and DLSS Performance outputs 1920x1080.
 
 ### The patched wineserver
-The title maps its memory in 64 KiB pages, one Wine view each (~29,000). Stock `wineserver` scans every view of the process on each map and unmap (about 1 ms a call) and the game waits on it. The patch indexes views in a red-black tree keyed by address. In an A/B of the **same older build** (stock vs patched server, 2026-11-29, RTX 4050 Laptop, Wine 11.21, 2 patched runs against several stock runs), CPU preparing per frame went from ~950 ms to 74 ms and wineserver CPU from 0.85 to 0.05 core. That is the effect of the patch alone. It is **not** a step in a series with today's 38-42 ms: that figure is a different, later build and scenario (see [how the frame time adds up](#how-the-frame-time-adds-up)). It is a patch to Wine, under Wine's LGPL-2.1-or-later.
+The title maps its memory in 64 KiB pages, one Wine view each (~29,000). Stock `wineserver` scans every view of the process on each map and unmap (about 1 ms a call) and the game waits on it. The patch indexes views in a red-black tree keyed by address. In an A/B of the **same older build** (stock vs patched server, 2026-11-29, RTX 4050 Laptop, Wine 11.21, 2 patched runs against several stock runs), CPU preparing per frame went from ~950 ms to 74 ms and wineserver CPU from 0.85 to 0.05 core. That is the effect of the patch alone. It is **not** a step in a series with today's ~34-38 ms: that figure is a different, later build and scenario (see [how the frame time adds up](#how-the-frame-time-adds-up)). It is a patch to Wine, under Wine's LGPL-2.1-or-later.
 
 ### Measured and rejected
-Negative results matter as much as wins. Tried, measured and left out: barrier narrowing, guard-hot hysteresis, a placed Vulkan memory map in a patched Wine (no gain beyond noise), reordering block-fate sweeps, and the four jaxe ports (2026-12-04: p50 64-66 ms with them against 66-68 ms without, inside the noise). The headline: **in these runs the GPU was not the bottleneck; CPU-side memory work was.**
+Negative results matter as much as wins. Tried, measured and left out: barrier narrowing, guard-hot hysteresis, a placed Vulkan memory map in a patched Wine (no gain beyond noise), reordering block-fate sweeps, and the four jaxe ports (2026-12-04: p50 64-66 ms with them against 66-68 ms without, inside the noise). Also no gain beyond noise on the reference laptop (2026-12-04): landing one flight at a time (`VICTORY_RELAY_STEP`, #8), a lock-free owned-range check (#9), the faster front pass (`VICTORY_FRONT_FAST`), signalling the title's fence as soon as its bytes land, skipping pages known not written (`VICTORY_STALE_WRITTEN`: half the pages looked at, 19.15 against 19.35 fps), `WC_BAR` off, a 4096 MB video memory cap, and a smaller texture budget. The headline: **in these runs the GPU was not the bottleneck; CPU-side memory work was.**
 
 ## Roadmap
 
-**Primary goal: a steady 30 fps at Series S quality on the 6 GB RTX 4050 Laptop. Open, and not shown to be reachable on this hardware.** It runs at about 16 fps today. The GPU is nearly idle; the time goes to CPU-side memory work and copy-back. The leads tried so far (narrowing the heap ranges that are copied, copy-back, relay waiting, finer dirty tracking, and the four ports from the jaxe fork: guard-run batching, page-first fault queries, a root-argument cache, cross-copy) gave no measurable gain beyond run-to-run noise. What is left is either copying fewer bytes per frame or GPU-side work, and neither is proven to be enough. This section will say so plainly if 30 fps turns out not to be reachable.
+**Primary goal: a steady 30 fps at Series S quality on the 6 GB RTX 4050 Laptop. Open, and not shown to be reachable on this hardware.** It runs at about 20 fps today (v0.5.0). The GPU is nearly idle; the time goes to CPU-side memory work in preparing (~36 ms of the ~50 ms frame). The leads tried so far (narrowing the heap ranges that are copied, copy-back, relay waiting, finer dirty tracking, and the four ports from the jaxe fork: guard-run batching, page-first fault queries, a root-argument cache, cross-copy; then the relay step, the lock-free owned-range check, the faster front pass, relay-to-signal, stale-written pages, `WC_BAR`, a 4096 MB cap and the texture budget) gave no measurable gain beyond run-to-run noise. Copy-back classes did help: copy-back dropped about 3x, +2-3 fps at 720p without DLSS. What is left is either copying fewer bytes per frame or GPU-side work, and neither is proven to be enough. This section will say so plainly if 30 fps turns out not to be reachable.
 
 - [ ] Reach a steady 30 fps (see above).
 - [ ] **PlayStation button icons** (✕ ○ □ △) instead of Xbox prompts, by redrawing the title's icon movie.
@@ -190,8 +191,8 @@ Negative results matter as much as wins. Tried, measured and left out: barrier n
 
 1. [ ] **512 title lists in flight before waiting for the card** (`VICTORY_LATE_WAIT_LISTS=512`; the default is 256). Project Echidna: preparing 37.1 → 33.9 ms, same RAM. A setting only. *Confidence: medium.*
 2. [x] ~~**Title processor numbers mapped core by core.**~~ Checked 2026-12-04, does not apply on the reference laptop: its `thread_siblings_list` reads `0-1` (a core's two threads side by side, as on Windows). Source: LINUX-NVIDIA-VI, where Linux put a core's second thread after all the first ones. Worth checking on other CPUs: `/sys/devices/system/cpu/cpu0/topology/thread_siblings_list` reading `0,N` means it applies.
-3. [ ] **A faster front pass** (`VICTORY_FRONT_FAST`): long copies claimed first, longest first, the rest in blocks counted once a claim. VIvidia: 49.5 → 37.3 ms a frame together with two changes this tree already has; its own share unknown. *Confidence: medium-low.*
-4. [ ] **Signal the title's fence once the bytes behind it have landed, and cut the guard work in the landing merge.** LINUX-NVIDIA-VI: the title's thread spins on a fence the relay sets only after a whole landing (median 1.1 ms, p90 5.6 ms after the card is done); 13-24 ms of thread time a frame opening and noting write-watch guards. Builds on `VICTORY_RELAY_STEP`. *Confidence: medium-low.*
+3. [x] ~~**A faster front pass**~~ Tried 2026-12-04: no gain beyond noise here. (`VICTORY_FRONT_FAST`): long copies claimed first, longest first, the rest in blocks counted once a claim. VIvidia: 49.5 → 37.3 ms a frame together with two changes this tree already has; its own share unknown. *Confidence: medium-low.*
+4. [x] ~~**Signal the title's fence once the bytes behind it have landed, and cut the guard work in the landing merge.**~~ Tried 2026-12-04 (relay-to-signal): no gain beyond noise here. LINUX-NVIDIA-VI: the title's thread spins on a fence the relay sets only after a whole landing (median 1.1 ms, p90 5.6 ms after the card is done); 13-24 ms of thread time a frame opening and noting write-watch guards. Builds on `VICTORY_RELAY_STEP`. *Confidence: medium-low.*
 5. [ ] **Card-owned buffer pieces, brought back on a CPU read fault** (the audit's route E / U2). VIvidia (`VICTORY_GPU_RESIDENT`): 374 compares and ~27 MB of refreshes a frame skipped on an RTX 4090; frames 37-41 → 34-39 ms with a texture setting changed too. Faults cost more under Wine. The largest piece of work here. *Confidence: medium.*
 6. [ ] **Audio off the title's threads**: Opus decoding and reverb convolution on workers of their own (ReVIctory `VICTORY_APU_ASYNC`, `VICTORY_DSP_ASYNC`); `apu.rs` decodes in the calling thread. Helps only if those calls sit on the frame's chain: time them first. *Confidence: low-medium.*
 7. [ ] **`VKD3D_CONFIG=no_descriptor_heap` as a speed A/B.** LINUX-NVIDIA-VI's best Linux NVIDIA run used it; here it was only checked as a crash fix ("no measurable drop"). One Xid 109 seen with it there. *Confidence: low.*
@@ -205,6 +206,7 @@ Not repeated here because this tree already has them: retired objects dropped as
 - [x] A patched `wineserver` that indexes the title's ~29,000 memory views (CPU prep from ~950 ms to ~74 ms per frame).
 - [x] NVIDIA DLSS Super Resolution under Wine (Streamline).
 - [x] A one-click launcher with an **Optimised Settings** button that adapts to the hardware, a Shaders page with a real preload progress bar, and a setting to skip the intro movies.
+- [x] Copy-back classes on by default (#20): copy-back about 3x shorter.
 - [x] DualShock 4 over USB and Bluetooth, with rumble: verified in play.
 - [x] A measured 14-configuration settings sweep, with the rejected experiments published too.
 - [x] SandBar and Darner/xmem fixes merged (v0.4.0), including the shader cache and save-game robustness fixes.
