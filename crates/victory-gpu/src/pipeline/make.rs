@@ -339,6 +339,20 @@ fn scene_input(shaders: &[Arc<Shader>]) -> bool {
 /// The compute program that builds the heads' blend-shape map ([`scene_input`]).
 const HEAD_BLEND_SHAPE_MAP: &str = "61e54e90adccaf6a";
 
+/// PS_VirtualTextureWrite fills three RGBA8 targets. The page table can
+/// already point to a page when the draw that should fill it is dropped
+/// (ported from xiaohu-fork, GPL-3.0-or-later).
+const VT_WRITE_PIXEL_SHADER: &str = "7684dd778f02c82f";
+
+fn vt_write_wait_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_VT_WRITE_WAIT").is_some_and(|v| v == "1"))
+}
+
+fn wait_for_vt_write(enabled: bool, shaders: &[Arc<Shader>]) -> bool {
+    enabled && shaders.iter().any(|s| s.stage == "pixel" && s.hash == VT_WRITE_PIXEL_SHADER)
+}
+
 // SAFETY: D3D12 objects are free-threaded; the graphics state (whose input
 // elements point into its own names) is only read after creation.
 unsafe impl Send for Pending {}
@@ -693,6 +707,22 @@ pub(crate) fn ready(p: &Arc<Pending>) -> Option<&HostPipeline> {
                     boost(p, false);
                 }
                 compute_spent(frame, began.elapsed());
+            } else if wait_for_vt_write(vt_write_wait_enabled(), &p.shaders) {
+                static WAITS: AtomicU64 = AtomicU64::new(0);
+                let started = Instant::now();
+                if p.waiters.fetch_add(1, Ordering::SeqCst) == 0 {
+                    boost(p, true);
+                }
+                p.make();
+                if p.waiters.fetch_sub(1, Ordering::SeqCst) == 1 && p.made.get().is_none() {
+                    boost(p, false);
+                }
+                tracing::info!(
+                    waits = WAITS.fetch_add(1, Ordering::Relaxed) + 1,
+                    ms = started.elapsed().as_secs_f64() * 1000.0,
+                    ready = p.made.get().is_some_and(Option::is_some),
+                    "waited for the virtual texture writer (VICTORY_VT_WRITE_WAIT=1)"
+                );
             } else {
                 let frame = crate::frame::current();
                 wait(p, frame);

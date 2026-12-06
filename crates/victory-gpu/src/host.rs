@@ -17027,6 +17027,7 @@ impl Meter {
         #[cfg(feature = "diagnostics")]
         spans::line(frames);
         crate::shadow::back_line(frames);
+        crate::land_clash::line_if_due();
         submit_split_line(frames);
         fresh_open_line(frames);
         crate::arena::mirror::line(frames);

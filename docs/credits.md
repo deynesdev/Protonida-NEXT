@@ -15,6 +15,7 @@ Protonida-NEXT is the **Linux, Wine and NVIDIA** layer on a large body of other 
 - **[codec-d/cool_fox](https://github.com/codec-d/cool_fox)**, **[DexNom/VIctory](https://github.com/DexNom/VIctory)**, **Leonida**, **Kelvaroq's fork**, **Neptune**, **xcl**: the work foxhound's README names.
 - **[FrancescoGelosoEterea/VIscosity](https://github.com/FrancescoGelosoEterea/VIscosity)** (by marquezini): the DualShock 4 HID reading and the Bluetooth rumble reports.
 - **[lobomfz/VIctory-xmem](https://github.com/lobomfz/VIctory-xmem)**: the idea of sharing the title's memory by residency instead of copies. No code of it is used.
+- **xiaohu-fork** (`GPL-3.0-or-later`): `land_clash` / `VICTORY_LAND_TITLE_WINS` clash detection and title-wins landing/relay merge, `VICTORY_VT_WRITE_WAIT` virtual-texture writer PSO wait, and `VICTORY_WINDOWS_UNPOOLED` window buffer isolation.
 
 **For the Linux side**
 - **[ProjectLeonida/mandy](https://github.com/ProjectLeonida/mandy)**: a sister Linux effort whose runs and public issue tracker we compared against; our `vkd3d-proton` 3.1 crash analysis was shared back there.
