@@ -124,13 +124,19 @@ std::arch::global_asm!(
     ".globl victory_safe_merge_after",
     ".globl victory_safe_merge_failed",
     // rcx title memory, rdx what the card holds, r8 what it held when last
-    // looked at, r9 blocks of 32 bytes, fifth where the two counts go. Where
+    // looked at, r9 blocks of 32 bytes, fifth where the three counts go. Where
     // a byte of the second differs from the third, it goes into title memory
     // (as whole dwords, and only dwords that then differ from what is there)
     // and into the third; each block of title memory is read just before it
     // is written. rax: the blocks left when a page of title memory could not
     // be read or written (0: all done). The counts: blocks in which the
-    // second and third differed, dwords stored in title memory.
+    // second and third differed, dwords stored in title memory, and (mode
+    // 2) blocks in which the third kept a title byte. Sixth, the mode: 0 as
+    // before; 1 title wins (`VICTORY_LAND_TITLE_WINS`): a byte the card and
+    // the title both changed (title memory not what the third held) keeps
+    // the title's value, the third takes the card's byte all the same; 2 as
+    // 1, and the third takes the title's byte there too (it is what goes up
+    // to the card).
     "victory_safe_merge:",
     "xor r10d, r10d",
     "xor r11d, r11d",
@@ -145,7 +151,26 @@ std::arch::global_asm!(
     "je 5f",
     "victory_safe_merge_at:",
     "vmovdqu ymm2, ymmword ptr [rcx]",
+    "cmp qword ptr [rsp + 48], 0",
+    "je 8f",
+    // ymm4: the clash bytes (title not as held, card not as held).
+    "vpcmpeqb ymm4, ymm2, ymmword ptr [r8]",
+    "vpandn ymm4, ymm4, ymm5",
+    "vpandn ymm4, ymm1, ymm4",
+    "vpor ymm1, ymm1, ymm4",
+    "8:",
     "vpblendvb ymm3, ymm0, ymm2, ymm1",
+    // ymm1: what the third takes (the card's bytes; mode 2: the title's
+    // where they clash).
+    "vmovdqa ymm1, ymm0",
+    "cmp qword ptr [rsp + 48], 2",
+    "jne 9f",
+    "vptest ymm4, ymm4",
+    "jz 9f",
+    "vpblendvb ymm1, ymm0, ymm2, ymm4",
+    "mov rax, qword ptr [rsp + 40]",
+    "inc qword ptr [rax + 16]",
+    "9:",
     "vpcmpeqd ymm4, ymm3, ymm2",
     "vmovmskps eax, ymm4",
     "xor eax, 255",
@@ -163,7 +188,7 @@ std::arch::global_asm!(
     "add r11, rax",
     "4:",
     "inc r10",
-    "vmovdqu ymmword ptr [r8], ymm0",
+    "vmovdqu ymmword ptr [r8], ymm1",
     "5:",
     "add rcx, 32",
     "add rdx, 32",
@@ -226,7 +251,7 @@ unsafe extern "system" {
     fn victory_safe_put_at();
     fn victory_safe_put_after();
     fn victory_safe_put_failed();
-    fn victory_safe_merge(title: *mut u8, now: *const u8, held: *mut u8, blocks: usize, counts: *mut [u64; 2]) -> usize;
+    fn victory_safe_merge(title: *mut u8, now: *const u8, held: *mut u8, blocks: usize, counts: *mut [u64; 3], mode: usize) -> usize;
     fn victory_safe_merge_at();
     fn victory_safe_merge_after();
     fn victory_safe_merge_failed();
@@ -262,6 +287,9 @@ pub(crate) struct Merged {
     pub(crate) dwords: u64,
     /// Whether title memory could be read and written wherever it had to be.
     pub(crate) there: bool,
+    /// Blocks in which `held` took the title's byte (kept under
+    /// `VICTORY_LAND_TITLE_WINS` with `keep`).
+    pub(crate) kept: u64,
 }
 
 /// What shaders wrote goes into title memory: every byte of `now` that
@@ -275,12 +303,21 @@ pub(crate) struct Merged {
 /// `now` if `take` says so (the caller has the card's bytes nowhere else),
 /// else it stays.
 ///
+/// With `VICTORY_LAND_TITLE_WINS=1` ([`crate::land_clash::title_wins`]) a
+/// byte the title changed too (title memory is not what `held` holds) keeps
+/// the title's value; `held` takes the card's byte unless `keep` says so
+/// (then `held` keeps the title's byte too, counted in `kept`).
+/// (Ported from xiaohu-fork, GPL-3.0-or-later.)
+///
 /// # Safety
 /// `now` and `held` are `len` bytes of ours, not overlapping, that nothing
 /// else writes (but for `now` the card: it is read once); `title` is as
 /// [`copy`]'s. The stretch lies in one page of 4 KiB of title memory. [`on`]
 /// must have been asked.
-pub(crate) unsafe fn merge(title: *mut u8, now: *const u8, held: *mut u8, len: usize, take: bool) -> Merged {
+pub(crate) unsafe fn merge(title: *mut u8, now: *const u8, held: *mut u8, len: usize, take: bool, keep: bool) -> Merged {
+    let wins = usize::from(crate::land_clash::title_wins());
+    // (0 as before, 1 title wins, 2 title wins and `held` keeps.)
+    let mode = wins * (1 + usize::from(keep));
     let mut out = Merged { there: true, ..Merged::default() };
     let mut at = 0;
     while at < len {
@@ -292,15 +329,19 @@ pub(crate) unsafe fn merge(title: *mut u8, now: *const u8, held: *mut u8, len: u
             unsafe {
                 let byte = now.add(at).read_volatile();
                 let mut there = 0u8;
-                if byte != held.add(at).read() {
+                let was = held.add(at).read();
+                if byte != was {
                     out.new += 1;
                     let mut ok = copy(&mut there, title.add(at), 1);
-                    if ok && there != byte {
+                    if ok && there != byte && (wins == 0 || there == was) {
                         ok = copy(title.add(at), &byte, 1);
                         out.dwords += u64::from(ok);
                     }
                     out.there &= ok;
-                    if ok || take {
+                    if ok && mode == 2 && there != byte && there != was {
+                        held.add(at).write(there);
+                        out.kept += 1;
+                    } else if ok || take {
                         held.add(at).write(byte);
                     }
                 }
@@ -309,7 +350,7 @@ pub(crate) unsafe fn merge(title: *mut u8, now: *const u8, held: *mut u8, len: u
             continue;
         }
         let into = address % 32;
-        let mut counts = [0u64; 2];
+        let mut counts = [0u64; 3];
         if into != 0 || left < 32 {
             // Part of a block: in a block of its own, equal beside the part.
             let n = (32 - into).min(left) & !3;
@@ -320,7 +361,7 @@ pub(crate) unsafe fn merge(title: *mut u8, now: *const u8, held: *mut u8, len: u
             unsafe {
                 std::ptr::copy_nonoverlapping(now.add(at), new.as_mut_ptr().add(into), n);
                 std::ptr::copy_nonoverlapping(held.add(at), old.as_mut_ptr().add(into), n);
-                let stuck = victory_safe_merge(title.wrapping_add(at).wrapping_sub(into), new.as_ptr(), old.as_mut_ptr(), 1, &mut counts);
+                let stuck = victory_safe_merge(title.wrapping_add(at).wrapping_sub(into), new.as_ptr(), old.as_mut_ptr(), 1, &mut counts, mode);
                 out.there &= stuck == 0;
                 let from = if stuck != 0 && take { new.as_ptr() } else { old.as_ptr() };
                 std::ptr::copy_nonoverlapping(from.add(into), held.add(at), n);
@@ -329,7 +370,7 @@ pub(crate) unsafe fn merge(title: *mut u8, now: *const u8, held: *mut u8, len: u
         } else {
             let blocks = left / 32;
             // SAFETY: whole blocks of the stretch.
-            let stuck = unsafe { victory_safe_merge(title.add(at), now.add(at), held.add(at), blocks, &mut counts) };
+            let stuck = unsafe { victory_safe_merge(title.add(at), now.add(at), held.add(at), blocks, &mut counts, mode) };
             if stuck != 0 {
                 out.there = false;
                 if take {
@@ -342,6 +383,7 @@ pub(crate) unsafe fn merge(title: *mut u8, now: *const u8, held: *mut u8, len: u
         }
         out.new += counts[0];
         out.dwords += counts[1];
+        out.kept += counts[2];
     }
     out
 }
@@ -659,7 +701,7 @@ mod tests {
             // SAFETY: inside the allocation and the vectors.
             let done = unsafe {
                 std::ptr::copy_nonoverlapping(title.as_ptr(), pages.0, 512);
-                merge(pages.0.add(from), now.as_ptr(), held.as_mut_ptr(), n, round % 2 == 0)
+                merge(pages.0.add(from), now.as_ptr(), held.as_mut_ptr(), n, round % 2 == 0, false)
             };
             assert!(done.there);
             // SAFETY: inside the allocation.
@@ -673,8 +715,50 @@ mod tests {
             assert_eq!(done.new == 0, was == now);
             // Found merged already.
             // SAFETY: as above.
-            let again = unsafe { merge(pages.0.add(from), now.as_ptr(), held.as_mut_ptr(), n, false) };
-            assert_eq!(again, Merged { new: 0, dwords: 0, there: true });
+            let again = unsafe { merge(pages.0.add(from), now.as_ptr(), held.as_mut_ptr(), n, false, false) };
+            assert_eq!(again, Merged { new: 0, dwords: 0, there: true, kept: 0 });
+        }
+    }
+
+    /// `VICTORY_LAND_TITLE_WINS`: `merge` over stretches of every kind
+    /// leaves title memory untouched where both card and title wrote, takes
+    /// the card's byte everywhere else the card wrote, and puts the title's
+    /// byte in `held` when `keep` is set.
+    #[test]
+    fn title_wins_keeps_title_byte_on_clash() {
+        assert!(on());
+        let pages = Pages::new(1 << 12);
+        let base: Vec<u8> = (0..128u8).collect();
+        for (at, len, keep) in [(0usize, 128usize, false), (0, 128, true), (5, 70, true), (3, 3, true)] {
+            let was = base[at..at + len].to_vec();
+            let mut now = was.clone();
+            now[0] ^= 0x11; // card only
+            if len > 2 {
+                now[1] ^= 0x22; // clash
+                now[2] ^= 0x33; // agreed
+            }
+            let mut title = base.clone();
+            if len > 2 {
+                title[at + 1] ^= 0x44; // clash (title wrote too)
+                title[at + 2] = now[2]; // agreed
+            }
+            let _wins = crate::land_clash::TestWins::new();
+            let mut held = was.clone();
+            // SAFETY: our page and test slices.
+            let done = unsafe {
+                std::ptr::copy_nonoverlapping(title.as_ptr(), pages.0, 128);
+                merge(pages.0.add(at), now.as_ptr(), held.as_mut_ptr(), len, false, keep)
+            };
+            assert!(done.there);
+            // SAFETY: our page.
+            let there = unsafe { std::slice::from_raw_parts(pages.0.add(at), len) };
+            assert_eq!(there[0], now[0]);
+            assert_eq!(held[0], now[0]);
+            if len > 2 {
+                assert_eq!(there[1], title[at + 1]);
+                assert_eq!(held[1], if keep { title[at + 1] } else { now[1] });
+                assert_eq!(there[2], now[2]);
+            }
         }
     }
 
@@ -699,7 +783,7 @@ mod tests {
                     } else {
                         VirtualProtect(pages.0.cast(), 4096, PAGE_READONLY, &mut old);
                     }
-                    let done = merge(pages.0.add(at), now.as_ptr(), held.as_mut_ptr(), len, take);
+                    let done = merge(pages.0.add(at), now.as_ptr(), held.as_mut_ptr(), len, take, false);
                     VirtualAlloc(pages.0.cast(), 4096, MEM_COMMIT, PAGE_READWRITE);
                     VirtualProtect(pages.0.cast(), 4096, PAGE_READWRITE, &mut old);
                     done
@@ -709,7 +793,7 @@ mod tests {
                 // Nothing to put: nothing fails.
                 let mut held = now.clone();
                 // SAFETY: as above; the addresses are no one's.
-                let done = unsafe { merge(std::ptr::without_provenance_mut(0x1000 + at), now.as_ptr(), held.as_mut_ptr(), len, take) };
+                let done = unsafe { merge(std::ptr::without_provenance_mut(0x1000 + at), now.as_ptr(), held.as_mut_ptr(), len, take, false) };
                 assert!(done.there && done.new == 0);
             }
         }
@@ -754,7 +838,7 @@ mod tests {
                     }
                 }
                 // SAFETY: the allocation, whole.
-                let done = unsafe { merge(base as *mut u8, now.as_ptr(), held.as_mut_ptr(), 4096, false) };
+                let done = unsafe { merge(base as *mut u8, now.as_ptr(), held.as_mut_ptr(), 4096, false, false) };
                 assert!(done.there);
                 for i in (2..1024).step_by(4) {
                     let expect = u32::from_le_bytes(now[i * 4..i * 4 + 4].try_into().unwrap());

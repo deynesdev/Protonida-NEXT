@@ -517,6 +517,10 @@ pub(crate) struct Notes {
     /// Per piece put beside the guards, all of it: its 64 KiB block and the
     /// copy it was landed through (which the job holds until the flush).
     landed: Vec<(usize, *const crate::shadow::Shadow)>,
+    /// `VICTORY_LAND_TITLE_WINS`: pages of a copy in the card's memory
+    /// (title address, bytes) where `held` took title bytes that were kept,
+    /// for the caller to send up.
+    pub(crate) kept: Vec<(usize, usize)>,
 }
 
 // SAFETY: the pointers are used by the job that has the notes, in `flush`.
@@ -720,31 +724,52 @@ unsafe fn piece_at(
         if !differing[(title + from) / PAGE - base] {
             return;
         }
+        // VICTORY_LAND_CLASH: the page's bytes by class, before the merge
+        // (title memory read once more, where the merge reads it).
+        if crate::land_clash::on() {
+            let mut there = [0u8; PAGE];
+            // SAFETY: the caller's (`now` and `held` ours over the part);
+            // title memory read by a copy that takes a fault.
+            unsafe {
+                if crate::safecopy::copy(there.as_mut_ptr(), into.wrapping_add(from) as *const u8, n) {
+                    let span = if copy.is_null() { (0, 0) } else { (*copy).span() };
+                    let (now, held) = (std::slice::from_raw_parts(now.add(from), n), std::slice::from_raw_parts(held.add(from), n));
+                    crate::land_clash::look(crate::land_clash::Path::Land, title + from, now, held, &there[..n], span);
+                }
+            }
+        }
         // SAFETY: the caller's; title memory, by an address that shows it
         // (`beside`) or the title's own.
-        let merge = |take| unsafe { crate::safecopy::merge(into.wrapping_add(from) as *mut u8, now.add(from), held.add(from), n, take) };
+        let keep = take;
+        let merge = |take| unsafe { crate::safecopy::merge(into.wrapping_add(from) as *mut u8, now.add(from), held.add(from), n, take, keep) };
         let mut done = merge(take && beside.is_some());
         if !done.there && beside.is_none() {
             // Away only while the runtime changes a mapping beside it: the
             // rest of it when that is done. What is still not there then is
             // taken as the caller says.
-            let mut put = done.dwords;
+            let (mut put, mut kept) = (done.dwords, done.kept);
             let again = crate::watch::again_after_change(since, || {
                 done = merge(false);
                 put += done.dwords;
+                kept += done.kept;
                 done.there
             });
             if !again && take {
                 done = merge(true);
                 put += done.dwords;
+                kept += done.kept;
             }
             done.dwords = put;
+            done.kept = kept;
             // (What was new to the first try was new.)
             done.new = done.new.max(1);
         }
         blocks += done.new;
         dwords += done.dwords;
         missing += u64::from(!done.there);
+        if done.kept > 0 {
+            notes.kept.push((title + from, n));
+        }
         if done.new > 0 {
             new_pages += 1;
             if beside.is_some() {

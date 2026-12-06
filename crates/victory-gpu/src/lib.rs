@@ -177,6 +177,8 @@ pub fn port_constants_on() -> bool {
 mod port_cbv;
 #[cfg(windows)]
 mod land;
+#[cfg(windows)]
+mod land_clash;
 pub mod list;
 pub mod object;
 pub mod pipeline;

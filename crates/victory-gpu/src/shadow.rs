@@ -250,7 +250,7 @@ impl Drop for CardCpu {
 
 /// Allocate the GPU side first only for the private-mirror experiment. The
 /// stock path keeps its allocation order and neither path allocates an unused mirror.
-fn buffer_sides(size: u64, make_card: fn(u64) -> Option<ID3D12Resource>, counted: &AtomicU64)
+fn buffer_sides(size: u64, make_card: fn(u64) -> Option<ID3D12Resource>, counted: &AtomicU64, unpooled: bool)
     -> Option<(ID3D12Resource, *mut u8, Option<CardCpu>)>
 {
     let host = host()?;
@@ -262,10 +262,10 @@ fn buffer_sides(size: u64, make_card: fn(u64) -> Option<ID3D12Resource>, counted
             counted.fetch_sub(size, Ordering::Relaxed);
             return None;
         }
-        let (buffer, data) = host.shared_buffer(size)?;
+        let (buffer, data) = if unpooled { host.shared_buffer_own(size)? } else { host.shared_buffer(size)? };
         return Some((buffer, data, None));
     }
-    let (buffer, data) = host.shared_buffer(size)?;
+    let (buffer, data) = if unpooled { host.shared_buffer_own(size)? } else { host.shared_buffer(size)? };
     Some(match make_card(size) {
         Some(gpu) => (gpu, data, Some(CardCpu::Shared(buffer))),
         None => (buffer, data, None),
@@ -887,6 +887,14 @@ fn take_under(counter: &AtomicU64, len: u64, most: u64) -> bool {
     true
 }
 
+/// Whether windows' buffers in the PC's memory are allocations of their own
+/// instead of being cut from the shared buffer blocks (`VICTORY_WINDOWS_UNPOOLED=1`,
+/// off by default; ported from xiaohu-fork, GPL-3.0-or-later).
+fn windows_unpooled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_WINDOWS_UNPOOLED").is_some_and(|v| v == "1"))
+}
+
 /// A buffer in the card's memory for a window of `size` bytes, if it is to
 /// be there ([`window_card_most`]).
 fn window_card_for(size: u64) -> Option<ID3D12Resource> {
@@ -901,7 +909,7 @@ fn window_card_for(size: u64) -> Option<ID3D12Resource> {
     }
     // The second side is system memory: it is counted in the placement ledger, not against
     // the windows' device-local budget.
-    let (buffer, _) = host.shared_buffer(size)?;
+    let (buffer, _) = if windows_unpooled() { host.shared_buffer_own(size)? } else { host.shared_buffer(size)? };
     Some(buffer)
 }
 
@@ -1868,14 +1876,40 @@ impl Flights {
 /// later flight at this moment, and a store there, even of the value just
 /// read, could undo that write. (The merge of a waited-for submission
 /// stores every byte of a differing stretch back into the copy.)
+/// With `VICTORY_LAND_TITLE_WINS=1` ([`crate::land_clash::title_wins`]) a
+/// byte the title changed too (`title` is not what `held` holds) keeps the
+/// title's value; `held` takes the card's byte all the same (see
+/// [`merge_piece_keep`]; ported from xiaohu-fork, GPL-3.0-or-later).
 fn merge_piece(now: &[u8], held: &mut [u8], title: &mut [u8]) -> bool {
-    let mut differs = 0u8;
+    merge_piece_keep(now, held, title, false).0
+}
+
+fn merge_piece_keep(now: &[u8], held: &mut [u8], title: &mut [u8], keep: bool) -> (bool, bool) {
+    let wins = crate::land_clash::title_wins();
+    let keep = keep && wins;
+    let (mut differs, mut kept) = (0u8, 0u8);
     for ((n, h), t) in now.iter().zip(held.iter_mut()).zip(title.iter_mut()) {
         let wrote = if *n != *h { 0xffu8 } else { 0 };
-        let merged = (*t & !wrote) | (*n & wrote);
+        let card = if (*n != *h) & (!wins | (*t == *h)) { 0xffu8 } else { 0 };
+        let merged = (*t & !card) | (*n & card);
+        differs |= merged ^ *t;
+        let took = if keep { merged } else { *n };
+        kept |= (took ^ *n) & wrote;
+        *t = merged;
+        *h = (*h & !wrote) | (took & wrote);
+    }
+    (differs != 0, kept != 0)
+}
+
+fn card_merge_bytes(gpu: &[u8], old: &mut [u8], title: &mut [u8]) -> bool {
+    let wins = crate::land_clash::title_wins();
+    let mut differs = 0u8;
+    for ((t, g), o) in title.iter_mut().zip(gpu).zip(old.iter_mut()) {
+        let wrote = if (*g != *o) & (!wins | (*t == *o)) { 0xffu8 } else { 0 };
+        let merged = (*t & !wrote) | (*g & wrote);
         differs |= merged ^ *t;
         *t = merged;
-        *h = (*h & !wrote) | (*n & wrote);
+        *o = merged;
     }
     differs != 0
 }
@@ -4298,6 +4332,10 @@ pub(crate) fn gpu_ro_check() -> bool {
     *ON.get_or_init(|| std::env::var_os("VICTORY_GPU_RO_CHECK").is_some_and(|v| v == "1"))
 }
 
+pub(crate) fn gpu_ro_noting() -> bool {
+    GPU_READONLY_BOUNDS[1].load(Ordering::Relaxed) != 0
+}
+
 /// Bytes of shader UAV write declarations clipped away as GPU-read-only since
 /// the last frame-rate line.
 pub(crate) static GPU_RO_LEFT: AtomicU64 = AtomicU64::new(0);
@@ -4415,7 +4453,7 @@ pub(crate) fn overlaps_gpu_readonly(start: u64, len: u64) -> bool {
 /// Subtracts GPU-read-only regions from `[start, start + len)`.
 /// Returns `None` when nothing overlaps (fast path, zero allocation), or
 /// `Some(remaining)` with the GPU-writable sub-ranges inside `[start, end)`.
-fn writable_subranges(start: u64, len: u64) -> Option<Vec<(u64, u64)>> {
+pub(crate) fn writable_subranges(start: u64, len: u64) -> Option<Vec<(u64, u64)>> {
     let end = start.saturating_add(len);
     if len == 0
         || GPU_READONLY_BOUNDS[1].load(Ordering::Relaxed) <= start
@@ -4903,7 +4941,48 @@ pub(crate) fn land_as_before(start: usize, now: usize, held: usize, n: usize, ti
 
 #[cfg(test)]
 mod merge_tests {
-    use super::{PIECE, back_piece, changed_runs, dword_runs, put_changed, word_runs};
+    use super::{PIECE, back_piece, card_merge_bytes, changed_runs, dword_runs, merge_piece, merge_piece_keep, put_changed, word_runs};
+
+    const HELD: [u8; 4] = [10, 20, 30, 40];
+    const NOW: [u8; 4] = [11, 21, 31, 40];
+    const TITLE: [u8; 4] = [10, 29, 31, 49];
+
+    fn both_merges(wins: bool) -> [([u8; 4], [u8; 4]); 2] {
+        let _wins = wins.then(crate::land_clash::TestWins::new);
+        let (mut held, mut title) = (HELD, TITLE);
+        merge_piece(&NOW, &mut held, &mut title);
+        let piece = (title, held);
+        let (mut old, mut title) = (HELD, TITLE);
+        card_merge_bytes(&NOW, &mut old, &mut title);
+        [piece, (title, old)]
+    }
+
+    #[test]
+    fn clash_byte_kept_in_cpu_side_with_keep() {
+        for (wins, keep) in [(true, true), (true, false), (false, true)] {
+            let _wins = wins.then(crate::land_clash::TestWins::new);
+            let (mut held, mut title) = (HELD, TITLE);
+            let (changed, kept) = merge_piece_keep(&NOW, &mut held, &mut title, keep);
+            assert!(changed);
+            assert_eq!(kept, wins && keep, "wins {wins} keep {keep}");
+            let clash = if wins { 29 } else { 21 };
+            let held_clash = if wins && keep { 29 } else { 21 };
+            assert_eq!(title, [11, clash, 31, 49], "wins {wins} keep {keep}");
+            assert_eq!(held, [11, held_clash, 31, 40], "wins {wins} keep {keep}");
+        }
+    }
+
+    #[test]
+    fn clash_byte_keeps_title_value_and_card_only_lands() {
+        let [(piece, held), (card, old)] = both_merges(true);
+        assert_eq!((piece[1], card[1]), (29, 29));
+        assert_eq!((held[1], old[1]), (21, 29));
+        assert_eq!((piece[0], held[0], card[0], old[0]), (11, 11, 11, 11));
+        assert_eq!((piece[2], card[2], held[2], old[2]), (31, 31, 31, 31));
+        assert_eq!((piece[3], held[3], card[3], old[3]), (49, 40, 49, 49));
+        let [(piece, _), (card, _)] = both_merges(false);
+        assert_eq!((piece[1], card[1]), (21, 21));
+    }
 
     /// A piece put back takes the GPU's bytes where the copy changed and
     /// the title's everywhere else, reads and writes title memory only from
@@ -6586,6 +6665,7 @@ impl Shadow {
             return 0;
         }
         let was = title.clone();
+        crate::land_clash::look(crate::land_clash::Path::RelayMerge, start + at, now, held, title, (self.start, self.len));
         if !merge_piece(now, held, title) {
             return 0;
         }
@@ -8130,16 +8210,9 @@ impl Shadow {
             // title's, and may have been written again since.
             // As in `copy_back`: the card's byte where it is not what it
             // was before the submission, else the title's.
-            let mut differs = 0u8;
             let was = title.clone();
-            for ((t, g), o) in title.iter_mut().zip(gpu).zip(old.iter_mut()) {
-                let wrote = if *g != *o { 0xffu8 } else { 0 };
-                let merged = (*t & !wrote) | (*g & wrote);
-                differs |= merged ^ *t;
-                *t = merged;
-                *o = merged;
-            }
-            if differs != 0 {
+            crate::land_clash::look(crate::land_clash::Path::CardMerge, start + at, gpu, old, title, (self.start, self.len));
+            if card_merge_bytes(gpu, old, title) {
                 written = self.put_landed("card_merge", start + at, &was, title);
                 if written > 0 {
                     self.check_gpu_ro_merge(start + at, n, "card_merge");
@@ -8207,12 +8280,23 @@ impl Shadow {
         let mapped = crate::host::read_into((start + at) as *const u8, title);
         let was = title.clone();
         let mut changed = false;
+        let mut kept: Vec<(usize, usize)> = Vec::new();
         for (a, b) in outside(at, at + n, skip) {
             let (a, b) = (a - at, b - at);
+            if mapped {
+                crate::land_clash::look(crate::land_clash::Path::CardMergeRelay, start + at + a, &gpu[a..b], &held[a..b], &title[a..b], (self.start, self.len));
+            }
             // Title memory that is not mapped: the CPU's side keeps what
             // the card wrote, as before; `title` is scratch then.
-            changed |= merge_piece(&gpu[a..b], &mut held[a..b], &mut title[a..b]);
+            let (part_changed, part_kept) = merge_piece_keep(&gpu[a..b], &mut held[a..b], &mut title[a..b], mapped);
+            changed |= part_changed;
+            if part_kept {
+                kept.push((at + a, at + b));
+            }
         }
+        // Title wins: the CPU's side took the title's bytes where they were
+        // kept; they go up to the card, as card_merge's do.
+        self.card_changed_runs(kept.into_iter());
         if !mapped || !changed {
             return 0;
         }
@@ -8331,6 +8415,10 @@ impl Shadow {
             let merged =
                 unsafe { crate::land::piece(self.start as usize + lo, now as *const u8, self.data.add(lo), slice, true, notes, self) };
             self.walls_merged(hi - lo, merged as usize);
+            if !notes.kept.is_empty() {
+                let start = self.start as usize;
+                self.card_changed_runs(notes.kept.drain(..).map(|(at, n)| (at - start, at - start + n)));
+            }
             if merged > 0 {
                 self.check_gpu_ro_merge(self.start as usize + lo, hi - lo, "land_card");
                 self.note_landing(lo, hi);
@@ -8439,6 +8527,9 @@ impl Shadow {
             // keeps what the card wrote, as before.
             let merged = unsafe { crate::land::piece(start + lo, now.as_ptr(), self.data.add(lo), &parts, true, notes, self) };
             self.walls_merged(hi - lo, merged as usize);
+            if !notes.kept.is_empty() {
+                self.card_changed_runs(notes.kept.drain(..).map(|(at, n)| (at - start, at - start + n)));
+            }
             if merged > 0 {
                 self.check_gpu_ro_merge(start + lo, hi - lo, "land_card_diff");
                 self.note_landing(lo, hi);
@@ -9359,7 +9450,7 @@ fn lookup_buffer(address: u64, len: u64) -> BufferHit {
             entry.shadow = Some(shadow);
             return BufferHit::Found(entry.shadow.clone());
         }
-        let Some((buffer, data, cpu)) = buffer_sides(size, card_for, &CARD_BYTES[0]) else {
+        let Some((buffer, data, cpu)) = buffer_sides(size, card_for, &CARD_BYTES[0], false) else {
             return BufferHit::Found(None);
         };
         let card = cpu.map(|staging| {
@@ -9770,7 +9861,7 @@ pub(crate) fn by_address(start: u64, len: u64) -> Option<Arc<Shadow>> {
     let (buffer, arena) = match on_card {
         Some(buffer) => (buffer, Arena::OnCard),
         None => {
-            let buffer = host.shared_buffer(len)?.0;
+            let buffer = if windows_unpooled() { host.shared_buffer_own(len)?.0 } else { host.shared_buffer(len)?.0 };
             ARENA_SPILLED_BYTES.fetch_add(len, Ordering::Relaxed);
             (buffer, Arena::Spilled)
         }
@@ -9965,7 +10056,7 @@ fn made_window(start: u64, len: u64) -> Option<Arc<Shadow>> {
     }
     let card_side: fn(u64) -> Option<ID3D12Resource> =
         |len| if card_late() > 0 && !windows_own() { None } else { window_card_for(len) };
-    let (buffer, data, cpu) = buffer_sides(len, card_side, &WINDOW_CARD_BYTES)?;
+    let (buffer, data, cpu) = buffer_sides(len, card_side, &WINDOW_CARD_BYTES, windows_unpooled())?;
     let card = cpu.map(|staging| {
         crate::host::name(&buffer, || format!("title memory {start:#x}+{len:#x} on the card"));
         if let Some(cpu) = staging.shared() {
