@@ -534,6 +534,9 @@ fn virtual_alloc_traced(
         victory_gpu::title_memory_write_combined(at as usize, size);
     }
     if !at.is_null() {
+        if kind & MEM_RESERVE != 0 {
+            victory_gpu::title_region_reserved(at as usize, size, flags);
+        }
         // Fresh reservation (null-base or fixed-address): clear any stale
         // GPU-read-only records before applying this reservation's protection.
         if kind & MEM_RESERVE != 0
@@ -864,6 +867,7 @@ pub extern "system" fn XMemFreeDefault(address: *mut c_void, _attributes: u64) {
         if header.reservation.is_null() {
             dealloc(user.sub(header.layout.align()), header.layout);
         } else {
+            victory_gpu::title_region_freed(header.reservation as usize);
             victory_gpu::title_memory_freed(header.reservation as usize, header.layout.size());
             VirtualFree(header.reservation, 0, MEM_RELEASE);
         }
@@ -4032,6 +4036,9 @@ extern "system" fn title_virtual_free(address: *mut c_void, size: usize, kind: u
     materialize_for(address as usize, size, Touch::TitleCall);
     // Splitting and joining placeholders changes nothing they show.
     if kind & (MEM_PRESERVE_PLACEHOLDER | MEM_COALESCE_PLACEHOLDERS) == 0 {
+        if kind & MEM_RELEASE != 0 {
+            victory_gpu::title_region_freed(address as usize);
+        }
         victory_gpu::title_memory_freed(address as usize, size);
     }
     // SAFETY: the title's own arguments.
