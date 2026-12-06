@@ -178,6 +178,33 @@ pub unsafe fn hook_entry(entry: usize, prologue: &[u8], before: Before) -> Resul
     unsafe { write_code(entry, &jump) }
 }
 
+/// Replaces the function starting at `entry` (whose first bytes match
+/// `expected`, at least 5 bytes) with an unconditional jump to `replacement`
+/// through a nearby trampoline (`place`). Refuses (and changes nothing) if
+/// `expected` does not match or is shorter than 5 bytes.
+///
+/// # Safety
+/// `entry` is mapped title code that no thread runs yet, and `replacement`
+/// has the replaced function's exact calling convention and signature.
+pub unsafe fn replace_fn(entry: usize, expected: &[u8], replacement: usize) -> Result<()> {
+    if expected.len() < 5 {
+        bail!("function entry of {} bytes has no room for a jump", expected.len());
+    }
+    // SAFETY: the caller's mapped code.
+    let found = unsafe { std::slice::from_raw_parts(entry as *const u8, expected.len()) };
+    if found != expected {
+        bail!("bytes at {entry:#x} are {found:02x?}, expected {expected:02x?}");
+    }
+    let mut stub = vec![0xFF, 0x25, 0, 0, 0, 0];
+    stub.extend((replacement as u64).to_le_bytes());
+    let thunk = place(entry, &stub)?;
+    let mut jump = vec![0xE9];
+    jump.extend(rel32(entry + 5, thunk)?);
+    jump.resize(expected.len(), 0xCC);
+    // SAFETY: the caller's promise.
+    unsafe { write_code(entry, &jump) }
+}
+
 /// Writes `new` over the code at `at` if the bytes there are `expected`
 /// (refuses, changing nothing, otherwise; the error names what is there).
 ///
@@ -330,5 +357,22 @@ mod tests {
         let back = RETURNED.lock().unwrap().clone();
         assert_eq!(back.iter().map(|b| b.0).collect::<Vec<_>>(), [42, 15]);
         assert_eq!(back[0].1, seen[0].ret);
+    }
+
+    extern "system" fn mock_replacement(a: u64, b: u64) -> u64 {
+        a * 10 + b
+    }
+
+    #[test]
+    fn replace_fn_redirects_whole_function() {
+        let entry_bytes = [0x48, 0x89, 0xC8, 0x48, 0x01, 0xD0, 0xC3]; // mov rax, rcx; add rax, rdx; ret
+        let entry = code_page(target as *const () as usize, &entry_bytes);
+        // SAFETY: our page, not running.
+        assert!(unsafe { replace_fn(entry, &[0x90; 5], mock_replacement as *const () as usize) }.is_err());
+        assert_eq!(unsafe { std::slice::from_raw_parts(entry as *const u8, 7) }, &entry_bytes);
+        // SAFETY: our page, not running.
+        unsafe { replace_fn(entry, &entry_bytes[..5], mock_replacement as *const () as usize) }.unwrap();
+        let f: extern "system" fn(u64, u64) -> u64 = unsafe { std::mem::transmute(entry) };
+        assert_eq!(f(4, 2), 42);
     }
 }

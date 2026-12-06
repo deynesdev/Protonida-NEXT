@@ -28,6 +28,16 @@ pub struct KnownBuild {
     pub required_files: &'static [RequiredFile],
     /// Checked offsets for the keyboard prompt hook.
     pub key_prompts: prompts::HookOffsets,
+    /// `tex_stream_band_from_thresholds` entry for `VICTORY_TEXTURE_DROP`
+    /// (ported from larp-fork, `GPL-3.0-or-later`).
+    pub stream_band: Option<FunctionHook>,
+}
+
+/// A title function entry point checked before a hook replaces or detours it.
+#[derive(Debug, Clone, Copy)]
+pub struct FunctionHook {
+    pub rva: u32,
+    pub entry: &'static [u8],
 }
 
 /// A file of the package that the build needs, relative to its folder
@@ -128,6 +138,10 @@ pub const KNOWN_BUILDS: &[KnownBuild] = &[KnownBuild {
         movie_address_builder: prompts::PointerOffset(0x62f_3388),
         string_assign: prompts::CodeOffset(0xeb_ba60),
     },
+    stream_band: Some(FunctionHook {
+        rva: 0x4F5_0520,
+        entry: &[0x45, 0x85, 0xC0, 0x74, 0x2C],
+    }),
 }];
 
 /// What is wrong with a package's required files: those not there, and
@@ -180,6 +194,9 @@ mod tests {
                 assert_eq!(patch.expect.len(), patch.write.len(), "{}", patch.name);
             }
             assert_eq!(build.const_align_patches.len(), 6);
+            if let Some(hook) = build.stream_band {
+                assert!(hook.entry.len() >= 5, "stream_band entry too short");
+            }
         }
         assert!(identify("00").is_none());
     }
