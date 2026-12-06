@@ -2064,8 +2064,11 @@ fn apply_title_patches(
             names.push(p.name.to_owned());
         }
     }
+    // Opt-in (`VICTORY_CONST_ALIGN_256=1`): without an in-place table-constants
+    // binder, 256-byte aligning every transient CBV inflates shared memory and
+    // causes first-world-frame Xid 13 MMU faults on 6 GB NVIDIA Linux.
     if std::env::var("VICTORY_TITLE_PATCHES").as_deref() != Ok("0")
-        && std::env::var_os("VICTORY_CONST_ALIGN_256").is_none_or(|v| v != "0")
+        && std::env::var_os("VICTORY_CONST_ALIGN_256").is_some_and(|v| v == "1")
     {
         for p in build.map_or(&[][..], |b| b.const_align_patches) {
             patches.push((p.rva, p.expect.to_vec(), p.write.to_vec()));
@@ -2104,7 +2107,40 @@ fn apply_title_patches(
 }
 
 #[cfg(windows)]
+const TEXTURE_DROP_AUTO: u32 = u32::MAX;
+
+#[cfg(windows)]
 static TEXTURE_DROP: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+#[cfg(any(windows, test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TextureDropMode {
+    Off,
+    Fixed(u32),
+    Auto,
+}
+
+#[cfg(any(windows, test))]
+fn parse_texture_drop(raw: Option<&str>) -> TextureDropMode {
+    let Some(s) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return TextureDropMode::Auto;
+    };
+    if s.eq_ignore_ascii_case("auto") {
+        return TextureDropMode::Auto;
+    }
+    match s.parse::<u32>() {
+        Ok(0) | Err(_) => TextureDropMode::Off,
+        Ok(n) => TextureDropMode::Fixed(n.min(2)),
+    }
+}
+
+/// Automatic mip drop when `VICTORY_TEXTURE_DROP` is unset: 1 level on 4-6 GB
+/// GPUs (`<= 6656 MiB`, cutting uploaded index textures ~50 % and shared PC
+/// memory by ~1.6 GB on an RTX 4050 6 GB), 0 on larger cards.
+#[cfg(any(windows, test))]
+fn auto_texture_drop(card_mb: u64) -> u32 {
+    u32::from(card_mb <= 6656)
+}
 
 #[cfg(windows)]
 fn stream_band_from(d2: f32, thresholds: &[f32], scale: f32, drop: u32) -> u32 {
@@ -2115,7 +2151,22 @@ fn stream_band_from(d2: f32, thresholds: &[f32], scale: f32, drop: u32) -> u32 {
 
 #[cfg(windows)]
 extern "system" fn stream_band(d2: f32, thresholds: *const f32, n: u32, scale: f32) -> u32 {
-    let drop = TEXTURE_DROP.load(std::sync::atomic::Ordering::Relaxed);
+    use std::sync::atomic::Ordering;
+    let mut drop = TEXTURE_DROP.load(Ordering::Relaxed);
+    if drop == TEXTURE_DROP_AUTO {
+        if let Some(mb) = victory_hle::dedicated_vram_mb() {
+            let resolved = auto_texture_drop(mb);
+            if TEXTURE_DROP
+                .compare_exchange(TEXTURE_DROP_AUTO, resolved, Ordering::Relaxed, Ordering::Relaxed)
+                .is_ok()
+            {
+                println!("texture drop   resolved auto={resolved} for {mb} MiB card (VICTORY_TEXTURE_DROP=0 to disable)");
+            }
+            drop = TEXTURE_DROP.load(Ordering::Relaxed);
+        } else {
+            drop = 0;
+        }
+    }
     if n == 0 || thresholds.is_null() {
         return 3u32.saturating_sub(drop);
     }
@@ -2124,27 +2175,32 @@ extern "system" fn stream_band(d2: f32, thresholds: *const f32, n: u32, scale: f
     stream_band_from(d2, slice, scale, drop)
 }
 
-/// Replaces `tex_stream_band_from_thresholds` when `VICTORY_TEXTURE_DROP=1` or `2`
-/// (ported from larp-fork, `GPL-3.0-or-later`), lowering streamed mip selection by
-/// that many levels to curb VRAM usage on constrained GPUs.
+/// Replaces `tex_stream_band_from_thresholds` (ported from larp-fork,
+/// `GPL-3.0-or-later`), lowering streamed mip selection on constrained GPUs.
+/// Unset / empty / `auto` defaults to `-1` mip level on <= 6 GB GPUs and `0` on
+/// larger cards; `VICTORY_TEXTURE_DROP=0` disables the hook, `1` or `2` forces it.
 #[cfg(windows)]
 fn install_stream_band(image: &victory_loader::LoadedImage, build: Option<&victory_game::KnownBuild>) {
-    let drop = std::env::var("VICTORY_TEXTURE_DROP")
-        .ok()
-        .and_then(|v| v.trim().parse::<u32>().ok())
-        .unwrap_or(0)
-        .min(2);
-    if drop == 0 {
-        return;
-    }
+    let raw = std::env::var("VICTORY_TEXTURE_DROP").ok();
+    let mode = parse_texture_drop(raw.as_deref());
+    let (init, desc) = match mode {
+        TextureDropMode::Off => return,
+        TextureDropMode::Fixed(drop) => (drop, format!("-{drop} mip level(s) (VICTORY_TEXTURE_DROP={drop})")),
+        TextureDropMode::Auto => (
+            TEXTURE_DROP_AUTO,
+            "auto (-1 mip on <= 6 GB GPUs; VICTORY_TEXTURE_DROP=0 to disable)".to_owned(),
+        ),
+    };
     let Some(hook) = build.and_then(|b| b.stream_band) else {
-        eprintln!("texture drop   stream_band hook unavailable for this build; VICTORY_TEXTURE_DROP ignored");
+        if matches!(mode, TextureDropMode::Fixed(_)) {
+            eprintln!("texture drop   stream_band hook unavailable for this build; VICTORY_TEXTURE_DROP ignored");
+        }
         return;
     };
-    TEXTURE_DROP.store(drop, std::sync::atomic::Ordering::Relaxed);
+    TEXTURE_DROP.store(init, std::sync::atomic::Ordering::Relaxed);
     // SAFETY: checked `hook.entry` at `base + hook.rva` before title threads start.
     match unsafe { victory_loader::callhook::replace_fn(image.base() + hook.rva as usize, hook.entry, stream_band as *const () as usize) } {
-        Ok(()) => println!("texture drop   +{:#x} stream_band replaced: -{} mip level(s) (VICTORY_TEXTURE_DROP={drop})", hook.rva, drop),
+        Ok(()) => println!("texture drop   +{:#x} stream_band replaced: {desc}", hook.rva),
         Err(e) => eprintln!("texture drop   +{:#x} stream_band not replaced: {e}", hook.rva),
     }
 }
@@ -2158,4 +2214,30 @@ fn from_hex(s: &str) -> Result<Vec<u8>> {
         .step_by(2)
         .map(|i| u8::from_str_radix(&s[i..i + 2], 16).map_err(anyhow::Error::from))
         .collect()
+}
+
+#[cfg(test)]
+mod stream_band_tests {
+    use super::{TextureDropMode, auto_texture_drop, parse_texture_drop};
+
+    #[test]
+    fn parses_auto_off_and_clamped_levels() {
+        assert_eq!(parse_texture_drop(None), TextureDropMode::Auto);
+        assert_eq!(parse_texture_drop(Some("")), TextureDropMode::Auto);
+        assert_eq!(parse_texture_drop(Some("  auto ")), TextureDropMode::Auto);
+        assert_eq!(parse_texture_drop(Some("0")), TextureDropMode::Off);
+        assert_eq!(parse_texture_drop(Some("1")), TextureDropMode::Fixed(1));
+        assert_eq!(parse_texture_drop(Some("2")), TextureDropMode::Fixed(2));
+        assert_eq!(parse_texture_drop(Some("9")), TextureDropMode::Fixed(2));
+        assert_eq!(parse_texture_drop(Some("invalid")), TextureDropMode::Off);
+    }
+
+    #[test]
+    fn auto_drop_targets_six_gb_and_smaller_gpus() {
+        assert_eq!(auto_texture_drop(4096), 1);
+        assert_eq!(auto_texture_drop(6141), 1);
+        assert_eq!(auto_texture_drop(6656), 1);
+        assert_eq!(auto_texture_drop(8192), 0);
+        assert_eq!(auto_texture_drop(12288), 0);
+    }
 }

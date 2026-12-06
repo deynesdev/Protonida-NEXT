@@ -1631,19 +1631,29 @@ fn vram_budget_cap(dedicated: impl FnOnce() -> Option<u64>) -> Option<u64> {
     })
 }
 
-/// Auto's budget limit under Wine for a card with `dedicated` bytes of its own memory: all of
-/// it but an eighth, and at least 1.5 GiB, left for the desktop, the swap chain, DLSS and what
-/// we make with no room test; 2 GiB at least. 6 GB gives 4.5 GB, 8 gives 6.5, 12 gives 10.5,
-/// 24 gives 21. A 2 GiB margin (4 GB on the RTX 4050 Laptop) was more stable than none but made
-/// textures and light come in visibly later at every launch (2026-12-04).
+/// Auto's budget limit under Wine for a card with `dedicated` bytes of its own memory: keep
+/// `2 GiB` free on `<= 6.5 GiB` GPUs (`4,093 MiB` on an RTX 4050 6 GB, preventing the `4,605 MiB`
+/// 100%-GPU hang observed at 150 s with `1.5 GiB`), and `(1.5 GiB).max(dedicated / 8)` on `>= 8 GiB`
+/// cards (`6.5` on 8 GB, `10.5` on 12 GB, `21` on 24 GB); `2 GiB` at least.
 fn auto_vram_cap(dedicated: u64) -> u64 {
     const GIB: u64 = 1 << 30;
-    dedicated.saturating_sub((3 * GIB / 2).max(dedicated / 8)).max(2 * GIB)
+    let margin = if dedicated <= 6 * GIB + GIB / 2 { 2 * GIB } else { (3 * GIB / 2).max(dedicated / 8) };
+    dedicated.saturating_sub(margin).max(2 * GIB)
 }
 
 /// The host if it has been made (never makes it).
 pub(crate) fn host_made() -> Option<&'static Host> {
     HOST.get().and_then(|h| h.as_ref())
+}
+
+/// Dedicated VRAM of the created host adapter in MiB, or `None` if no host
+/// device has been created yet or the adapter does not report a size.
+pub fn dedicated_vram_mb() -> Option<u64> {
+    let adapter = host_made()?.adapter.as_ref()?;
+    // SAFETY: plain query on a live DXGI adapter that fills a stack struct.
+    let desc = unsafe { adapter.GetDesc1() }.ok()?;
+    let bytes = desc.DedicatedVideoMemory as u64;
+    (bytes > 0).then_some(bytes >> 20)
 }
 
 pub(crate) fn host() -> Option<&'static Host> {
@@ -2040,7 +2050,7 @@ mod tests {
     #[test]
     fn auto_vram_cap_leaves_room_on_small_cards() {
         const GIB: u64 = 1 << 30;
-        assert_eq!(super::auto_vram_cap(6 * GIB), 9 * GIB / 2);
+        assert_eq!(super::auto_vram_cap(6 * GIB), 4 * GIB);
         assert_eq!(super::auto_vram_cap(8 * GIB), 13 * GIB / 2);
         assert_eq!(super::auto_vram_cap(12 * GIB), 21 * GIB / 2);
         assert_eq!(super::auto_vram_cap(24 * GIB), 21 * GIB);

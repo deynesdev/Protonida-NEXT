@@ -3078,13 +3078,21 @@ fn room_line_for(budget: u64, percent: Option<u64>, framegen_reserve: bool, fram
 
 /// The budget less what is left free for the host's own needs that are
 /// made with no room test (render target bursts, buffer copies, upload
-/// buffers): 768 MiB or a twentieth of the budget, whichever is more; never
-/// under 90 % of it. A flat 90 % left 1,060 MB of a 10,600 MB budget unused
-/// while new textures waited (2026-11-26 16:52 run: "no room" at 9,526 to
-/// 9,881 MB weighed against 9,519 to 9,583); this gives about 290 MB of it
-/// to textures there, and keeps 90 % on cards of 7.5 GB or less.
+/// buffers): on 4-6 GB cards (`budget <= 5,500 MiB`, e.g. `4,605 MiB`
+/// Auto on an RTX 4050 6 GB under Wine), 75 % of the budget so targets
+/// and buffers keep ~1.15 GiB instead of overflowing into shared PC
+/// memory (`4,753 -> 3,341 MB` shared, `5,768 -> 5,550 MiB` peak VRAM
+/// in 240 s Lucia's cell runs); above that, 768 MiB or a twentieth of
+/// the budget, whichever is more, never under 90 % of it. A flat 90 %
+/// left 1,060 MB of a 10,600 MB budget unused while new textures waited
+/// (2026-11-26 16:52 run: "no room" at 9,526 to 9,881 MB weighed against
+/// 9,519 to 9,583); this gives about 290 MB of it to textures there, and
+/// keeps 90 % around 6 to 7.5 GB.
 #[cfg(any(windows, test))]
 fn line_for(budget: u64) -> u64 {
+    if budget <= 5_500 * (1 << 20) {
+        return budget / 100 * 75;
+    }
     budget.saturating_sub((768u64 << 20).max(budget / 20)).max(budget / 100 * 90)
 }
 
@@ -8450,8 +8458,12 @@ float4 lit() : SV_Target { return 1.0; }
         assert_eq!(line_for(10_600 * MIB), 9_832 * MIB);
         // 24 GB: 5 % free.
         assert_eq!(line_for(24_000 * MIB), 22_800 * MIB);
-        // 6 GB: 90 % (768 MiB would be more than a tenth).
+        // 6 GB Windows budget (~6 GB): 90 % (768 MiB would be more than a tenth).
         assert_eq!(line_for(6_000 * MIB), 6_000 * MIB / 100 * 90);
+        // 4-6 GB low-VRAM budgets (e.g. 4,605 MiB Wine Auto / ~5,200 MiB Windows 6 GB): 75 %.
+        assert_eq!(line_for(4_605 * MIB), 4_605 * MIB / 100 * 75);
+        assert_eq!(line_for(5_200 * MIB), 5_200 * MIB / 100 * 75);
+        assert_eq!(line_for(5_500 * MIB), 5_500 * MIB / 100 * 75);
         assert_eq!(line_for(0), 0);
     }
 
