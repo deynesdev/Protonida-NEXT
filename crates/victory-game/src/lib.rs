@@ -15,6 +15,10 @@ pub struct KnownBuild {
     pub blake3: &'static str,
     /// Changes to its code made before it is mapped.
     pub patches: &'static [CodePatch],
+    /// Transient pool constant-buffer alignment patches (`mov r8d, 10h` ->
+    /// `mov r8d, 100h`, ported from larp-fork `GPL-3.0-or-later`) so root CBVs
+    /// land 256-byte aligned and can be bound in place without scratch copies.
+    pub const_align_patches: &'static [CodePatch],
     /// The RPF9 archive the title opens first during its start, beside the executable.
     pub startup_archive: &'static str,
     /// The archives beside the executable, by name.
@@ -50,6 +54,10 @@ pub struct CodePatch {
 /// `mov eax, 6; ret`: the upscaler a Series X uses.
 const UPSCALER_6: &[u8] = &[0xb8, 0x06, 0x00, 0x00, 0x00, 0xc3];
 
+/// `mov r8d, 10h` -> `mov r8d, 100h`: 256-byte constant buffer alignment in the transient pool.
+const CONST_ALIGN_OLD: &[u8] = &[0x41, 0xB8, 0x10, 0x00, 0x00, 0x00];
+const CONST_ALIGN_256: &[u8] = &[0x41, 0xB8, 0x00, 0x01, 0x00, 0x00];
+
 /// Builds we support.
 pub const KNOWN_BUILDS: &[KnownBuild] = &[KnownBuild {
     label: "Xbox Series master",
@@ -79,6 +87,16 @@ pub const KNOWN_BUILDS: &[KnownBuild] = &[KnownBuild {
             expect: &[0x48, 0x83, 0xec, 0x28, 0x48, 0x8b],
             write: UPSCALER_6,
         },
+    ],
+    // Ported from larp-fork (GPL-3.0-or-later): allocate constant buffer uploads on
+    // 256-byte boundaries in the transient pool so host D3D12 root CBVs can bind in place.
+    const_align_patches: &[
+        CodePatch { name: "const buffer align 256 #1", rva: 0x4D9_F530, expect: CONST_ALIGN_OLD, write: CONST_ALIGN_256 },
+        CodePatch { name: "const buffer align 256 #2", rva: 0x4EE_CCD0, expect: CONST_ALIGN_OLD, write: CONST_ALIGN_256 },
+        CodePatch { name: "const buffer align 256 #3", rva: 0x3_78DD, expect: CONST_ALIGN_OLD, write: CONST_ALIGN_256 },
+        CodePatch { name: "const buffer align 256 #4", rva: 0x4_C11D, expect: CONST_ALIGN_OLD, write: CONST_ALIGN_256 },
+        CodePatch { name: "const buffer align 256 #5", rva: 0x248_D6ED, expect: CONST_ALIGN_OLD, write: CONST_ALIGN_256 },
+        CodePatch { name: "const buffer align 256 #6", rva: 0x248_D79D, expect: CONST_ALIGN_OLD, write: CONST_ALIGN_256 },
     ],
     startup_archive: "appdata0.rpf",
     archives: &[
@@ -157,10 +175,11 @@ mod tests {
                 identify(&build.blake3.to_uppercase()).map(|b| b.label),
                 Some(build.label)
             );
-            for patch in build.patches {
+            for patch in build.patches.iter().chain(build.const_align_patches) {
                 assert!(!patch.write.is_empty(), "{}", patch.name);
                 assert_eq!(patch.expect.len(), patch.write.len(), "{}", patch.name);
             }
+            assert_eq!(build.const_align_patches.len(), 6);
         }
         assert!(identify("00").is_none());
     }

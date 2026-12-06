@@ -2061,6 +2061,14 @@ fn apply_title_patches(
             names.push(p.name.to_owned());
         }
     }
+    if std::env::var("VICTORY_TITLE_PATCHES").as_deref() != Ok("0")
+        && std::env::var_os("VICTORY_CONST_ALIGN_256").is_none_or(|v| v != "0")
+    {
+        for p in build.map_or(&[][..], |b| b.const_align_patches) {
+            patches.push((p.rva, p.expect.to_vec(), p.write.to_vec()));
+            names.push(p.name.to_owned());
+        }
+    }
     let spec = std::env::var("VICTORY_TITLE_PATCH").unwrap_or_default();
     for one in spec.split(',').filter(|p| !p.trim().is_empty()) {
         let parts: Vec<&str> = one.split(':').collect();
