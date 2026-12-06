@@ -228,11 +228,15 @@ Not repeated here because this tree already has them: retired objects dropped as
 ### Latest nightly
 
 <!-- nightly:start -->
-**Latest nightly: [2026-12-05, `c1b69ea`](https://github.com/deynesdev/Protonida-NEXT/releases/tag/nightly)**, built automatically from `main` after CI passed. Not tested on hardware; the tested release is the latest `vX.Y.Z`. New since the previous nightly or release:
+**Latest nightly: [2026-12-06, `c58e62f`](https://github.com/deynesdev/Protonida-NEXT/releases/tag/nightly)**, built automatically from `main` after CI passed. Not tested on hardware; the tested release is the latest `vX.Y.Z`. New since the previous nightly or release:
 
-- Release workflow for tested nightlies, and v0.5.0 notes (#22, `c9a6a0e`)
-- Launcher: libadwaita look with a rounded window (#23, `3d8e454`)
-- Auto video memory limit: keep 1.5 GB free, not 2 GB (#24, `c1b69ea`)
+- Update README.md (`bcf2b17`)
+- README: current performance (~20 fps) and ideas tried with no gain (#25, `35ca4c1`)
+- play: copy-back classes off by default again (opt-in via env) (#26, `e0f0532`)
+- fix(window): disable DLSS start window fencing by default under Wine (Wine 11.22) (#27, `1e91892`)
+- Port landing clash/title-wins, VT write wait, and unpooled windows from xiaohu-fork (#28, `506f18f`)
+- Align transient constant buffer uploads to 256 bytes (#29, `e1b2480`)
+- Add VICTORY_TEXTURE_DROP stream-band hook for low-VRAM GPUs (#30, `c58e62f`)
 <!-- nightly:end -->
 
 ## Contributing
