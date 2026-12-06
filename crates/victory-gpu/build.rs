@@ -229,7 +229,21 @@ fn locked(lock: &str, root: &str) -> String {
             }
         }
         // A name locked twice (two versions) keeps both entries.
-        packages.entry(name.clone()).or_default().push_str(block);
+        // `v0.5.0` hashed `version = "0.5.0"` for the workspace crate `root` (`victory-shader`).
+        // Pinning `root`'s own version line keeps `v0.5.0` caches readable across workspace version
+        // bumps whenever `victory-shader` sources and its dependencies have not changed.
+        let normalized;
+        let entry_block = if name == root {
+            normalized = block
+                .lines()
+                .map(|l| if l.starts_with("version = ") { "version = \"0.5.0\"" } else { l })
+                .collect::<Vec<_>>()
+                .join("\n");
+            normalized.as_str()
+        } else {
+            block
+        };
+        packages.entry(name.clone()).or_default().push_str(entry_block);
         deps.entry(name).or_default().extend(list);
     }
     let mut seen = BTreeSet::new();

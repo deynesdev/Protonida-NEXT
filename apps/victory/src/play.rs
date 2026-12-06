@@ -238,6 +238,7 @@ const SETTINGS: &[(&str, &str)] = &[
 const KEPT: &[&str] = &[
     "VICTORY_HOME",
     "VICTORY_KEEP_OLD_SHADERS",
+    "VICTORY_SKIP_PRELOAD_GATE",
     "VICTORY_ADAPTER",
     "VICTORY_CONFIG",
     "VICTORY_GAME_DIR",
@@ -507,8 +508,8 @@ fn clear_shaders_in(cache: &Path) -> std::io::Result<u64> {
 }
 
 /// Runs `victory preload` over the title's folder with this start's settings
-/// (the translations depend on them), then lets the start go on, whatever came of it.
-pub(crate) fn preload(exe: &Path, warmup_mark: Option<&Path>) {
+/// (the translations depend on them), then lets the start go on only if preload succeeded.
+pub(crate) fn preload(exe: &Path, warmup_mark: Option<&Path>) -> Result<()> {
     let folder = exe.parent().map(Path::to_path_buf).unwrap_or_default();
     let began = std::time::Instant::now();
     let done = std::env::current_exe().and_then(|program| {
@@ -519,10 +520,10 @@ pub(crate) fn preload(exe: &Path, warmup_mark: Option<&Path>) {
             .env_remove("VICTORY_LOG_FILE")
             .status()
     });
-    finish_preload(done, warmup_mark, began.elapsed().as_secs_f64() / 60.0);
+    finish_preload(done, warmup_mark, began.elapsed().as_secs_f64() / 60.0)
 }
 
-fn finish_preload(done: std::io::Result<std::process::ExitStatus>, warmup_mark: Option<&Path>, minutes: f64) {
+fn finish_preload(done: std::io::Result<std::process::ExitStatus>, warmup_mark: Option<&Path>, minutes: f64) -> Result<()> {
     match done {
         Ok(s) if s.success() => {
             if let Some(mark) = warmup_mark {
@@ -535,9 +536,20 @@ fn finish_preload(done: std::io::Result<std::process::ExitStatus>, warmup_mark: 
                 }
             }
             println!("Shaders preloaded in {minutes:.1} min. Starting the game.");
+            Ok(())
         }
-        Ok(s) => println!("The preload stopped ({s}) after {minutes:.1} min; what it did is kept. Starting the game."),
-        Err(e) => println!("The preload did not start ({e}). Starting the game."),
+        Ok(s) => {
+            println!(
+                "The preload stopped ({s}) after {minutes:.1} min; what it did is kept. Refusing to start the game with uncompiled shaders (run preload again or set VICTORY_SKIP_PRELOAD_GATE=1 to bypass)."
+            );
+            anyhow::bail!("shader preload did not complete ({s})")
+        }
+        Err(e) => {
+            println!(
+                "The preload did not start ({e}). Refusing to start the game with uncompiled shaders (set VICTORY_SKIP_PRELOAD_GATE=1 to bypass)."
+            );
+            anyhow::bail!("shader preload did not start: {e}")
+        }
     }
 }
 
@@ -1252,25 +1264,40 @@ pub(crate) struct Ready {
     pub(crate) preload_mark: Option<PathBuf>,
 }
 
-/// The mark to preload with: this exe's first start, or a shader cache whose
-/// pipeline book has no host pipelines made from it (deleted by hand, cleared,
-/// or of an earlier translator).
+/// The mark to preload with: this exe's first start, an empty shader cache, or
+/// a shader cache whose pipeline book has no host pipelines made from it.
+/// `VICTORY_SKIP_PRELOAD_GATE=1`: bypasses the automatic preload gate.
 pub(crate) fn preload_needed(ready: &Ready) -> Option<PathBuf> {
+    if std::env::var_os("VICTORY_SKIP_PRELOAD_GATE").is_some_and(|v| v == "1") {
+        return None;
+    }
     if ready.warmup_mark.is_some() {
         return ready.warmup_mark.clone();
     }
-    // Not forced (user, 2026-11-30): a cache without made pipelines is preloaded only with
-    // `VICTORY_FIRST_START_PRELOAD=1`; otherwise only F1's PRELOAD SHADERS preloads.
-    if std::env::var("VICTORY_FIRST_START_PRELOAD").as_deref() != Ok("1") {
-        return None;
-    }
     let cfg = victory_core::Config::load().ok()?;
-    let empty = needs_pipelines(&cfg.cache_dir.join("pipelines"));
-    if empty && ready.preload_mark.is_some() {
-        println!("The shader cache has no pipelines made for this version: preloading shaders before the game starts.");
+    let empty = needs_preload_in(&cfg.cache_dir);
+    if empty {
+        println!("The shader cache is empty or missing compiled pipelines for this version: preloading shaders before the game starts.");
         println!("This can take a while.");
     }
-    empty.then(|| ready.preload_mark.clone()).flatten()
+    empty.then(|| ready.preload_mark.clone().unwrap_or_else(|| cfg.cache_dir.join("preload.done")))
+}
+
+/// Whether `dir` holds at least one regular file.
+fn has_any_file(dir: &Path) -> bool {
+    std::fs::read_dir(dir).into_iter().flatten().flatten().any(|e| {
+        if e.file_type().is_ok_and(|t| t.is_dir()) {
+            has_any_file(&e.path())
+        } else {
+            e.file_type().is_ok_and(|t| t.is_file())
+        }
+    })
+}
+
+/// True when `cache` has no translated shaders or its pipeline book has no host
+/// pipelines built yet.
+pub(crate) fn needs_preload_in(cache: &Path) -> bool {
+    !has_any_file(&cache.join("shaders")) || needs_pipelines(&cache.join("pipelines"))
 }
 
 /// The title's pipeline book is there (what a preload makes from) but no host
@@ -1645,13 +1672,13 @@ mod tests {
         let mark = warmup_mark(dir.path(), &program).unwrap();
         assert!(!mark.exists());
 
-        finish_preload(Err(std::io::ErrorKind::NotFound.into()), Some(&mark), 0.0);
+        assert!(finish_preload(Err(std::io::ErrorKind::NotFound.into()), Some(&mark), 0.0).is_err());
         assert_eq!(warmup_mark(dir.path(), &program).as_deref(), Some(mark.as_path()));
 
-        finish_preload(Ok(ExitStatus::from_raw(1)), Some(&mark), 0.0);
+        assert!(finish_preload(Ok(ExitStatus::from_raw(1)), Some(&mark), 0.0).is_err());
         assert_eq!(warmup_mark(dir.path(), &program).as_deref(), Some(mark.as_path()));
 
-        finish_preload(Ok(ExitStatus::from_raw(0)), Some(&mark), 0.0);
+        assert!(finish_preload(Ok(ExitStatus::from_raw(0)), Some(&mark), 0.0).is_ok());
         assert!(mark.is_file());
         assert!(warmup_mark(dir.path(), &program).is_none());
     }
@@ -1784,6 +1811,23 @@ mod tests {
         assert!(needs_pipelines(&dir));
         std::fs::write(dir.join("adapters/gpu0/host-pipelines.bin"), [1u8; 8]).unwrap();
         assert!(!needs_pipelines(&dir));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn empty_shader_cache_requires_preload() {
+        let dir = std::env::temp_dir().join(format!("victory-needs-preload-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(needs_preload_in(&dir));
+        std::fs::create_dir_all(dir.join("shaders/00")).unwrap();
+        std::fs::write(dir.join("shaders/00/a.bin"), [1u8; 4]).unwrap();
+        assert!(!needs_preload_in(&dir));
+        std::fs::create_dir_all(dir.join("pipelines/adapters/gpu0")).unwrap();
+        std::fs::write(dir.join("pipelines/known-pipelines.bin"), [1u8; 8]).unwrap();
+        assert!(needs_preload_in(&dir));
+        std::fs::write(dir.join("pipelines/adapters/gpu0/host-pipelines.bin"), [1u8; 8]).unwrap();
+        assert!(!needs_preload_in(&dir));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
