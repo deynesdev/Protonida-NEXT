@@ -228,9 +228,9 @@ Not repeated here because this tree already has them: retired objects dropped as
 ### Latest nightly
 
 <!-- nightly:start -->
-**Latest nightly: [2026-12-06, `39760e7`](https://github.com/deynesdev/Protonida-NEXT/releases/tag/nightly)**, built automatically from `main` after CI passed. Not tested on hardware; the tested release is the latest `vX.Y.Z`. New since the previous nightly or release:
+**Latest nightly: [2026-12-06, `c33356d`](https://github.com/deynesdev/Protonida-NEXT/releases/tag/nightly)**, built automatically from `main` after CI passed. Not tested on hardware; the tested release is the latest `vX.Y.Z`. New since the previous nightly or release:
 
-- fix(launcher): isolate NVIDIA and vkd3d-proton shader caches inside cache_dir (#34, `39760e7`)
+- fix(launcher): default VKD3D_CONFIG=no_descriptor_heap and disable VK_NV_raw_access_chains on NVIDIA (#35, `c33356d`)
 <!-- nightly:end -->
 
 ## Contributing
