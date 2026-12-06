@@ -618,7 +618,7 @@ fn main() -> Result<()> {
             // (After the clearing above: a cache left without made pipelines is preloaded as well, #4176.)
             let mark = play::preload_needed(&ready);
             if preload || mark.is_some() {
-                play::preload(&ready.exe, mark.as_deref());
+                play::preload(&ready.exe, mark.as_deref())?;
             }
             victory_core::logging::init("info");
             victory_hle::memory_model::say();

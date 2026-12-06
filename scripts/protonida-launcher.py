@@ -184,8 +184,8 @@ def optimised_settings(hw: dict, dlss: bool) -> tuple[dict, list[str]]:
         why.append("DLSS off, Series S at 1280x720: " + ("no RTX card found." if not hw["rtx"] else "Streamline or nvapi is missing."))
     else:
         why.append("Series S 960x540 with DLSS performance: the measured best on an RTX laptop.")
-    # Video memory stays at Auto on every card: under Wine Auto keeps 1.5 GB or an eighth of the card free (6 GB cards get 4.5 GB),
-    # which a fixed limit here would only get wrong for some card size.
+    # Video memory stays at Auto on every card: under Wine Auto keeps 2 GB free on <= 6.5 GB cards
+    # (4 GB on a 6 GB card) or 1.5 GB / an eighth on >= 8 GB cards, which a fixed limit here would only get wrong.
     if hw["vram_gb"] is not None and hw["vram_gb"] < 6:
         # GUESS: the heat haze costs video memory a card under 6 GB is short of.
         cfg["VICTORY_LEAVE_OUT"] = "731a39171b568298"
@@ -229,6 +229,33 @@ def cache_is_empty(cfg: dict) -> bool:
         return True
 
 
+def shaders_ready(cfg: dict) -> bool:
+    """True only when translated shaders exist and (if a pipeline book is present) compiled host pipelines exist."""
+    cache = Path(cfg["cache_dir"])
+    shaders = cache / "shaders"
+    has_shader = False
+    try:
+        for _root, _dirs, files in os.walk(shaders):
+            if files:
+                has_shader = True
+                break
+    except OSError:
+        return False
+    if not has_shader:
+        return False
+    pipelines = cache / "pipelines"
+    if (pipelines / "known-pipelines.bin").is_file():
+        try:
+            for root, _dirs, files in os.walk(pipelines):
+                for name in files:
+                    if name.startswith("host-pipelines.bin") and Path(root, name).stat().st_size > 0:
+                        return True
+        except OSError:
+            return False
+        return False
+    return True
+
+
 def dir_size_gb(path: str) -> float:
     total = 0
     for root, _dirs, files in os.walk(path):
@@ -246,7 +273,7 @@ def default_config() -> dict:
     hw["on_battery"] = False  # a first start on battery should not keep the battery settings for good
     cfg.update(optimised_settings(hw, dlss_ready(cfg))[0])
     cfg["extra_sets"] = ""
-    cfg["preload_first"] = cache_is_empty(cfg)
+    cfg["preload_first"] = not shaders_ready(cfg)
     cfg["skip_intro"] = False
     return cfg
 
@@ -734,6 +761,16 @@ def self_test() -> int:
         probe = {"runtime": f"{tmp}/none/victory.exe", "xcl_home": f"{tmp}/xcl"}
         assert streamline_dir(probe) == sl and wine_path(str(sl)).endswith("\\bin\\x64")
         assert streamline_dir({"runtime": f"{tmp}/none/victory.exe", "xcl_home": f"{tmp}/none"}) is None
+        cdir = Path(tmp) / "cache"
+        assert not shaders_ready({"cache_dir": str(cdir)})
+        (cdir / "shaders/00").mkdir(parents=True)
+        (cdir / "shaders/00/a.bin").write_bytes(b"x")
+        assert shaders_ready({"cache_dir": str(cdir)})
+        (cdir / "pipelines/adapters/gpu0").mkdir(parents=True)
+        (cdir / "pipelines/known-pipelines.bin").write_bytes(b"1234")
+        assert not shaders_ready({"cache_dir": str(cdir)})
+        (cdir / "pipelines/adapters/gpu0/host-pipelines.bin").write_bytes(b"1234")
+        assert shaders_ready({"cache_dir": str(cdir)})
     print("self-test ok")
     return 0
 
@@ -1085,7 +1122,10 @@ def run_gui() -> None:
 
         def show_cache(self, rep):
             self.cache_total = rep["total"]
-            self.cache_label.set_subtitle("Empty" if not rep["total"] else f"{rep['total'] / 1e9:.1f} GB")
+            cache_text = "Empty" if not rep["total"] else f"{rep['total'] / 1e9:.1f} GB"
+            if not shaders_ready(self.cfg):
+                cache_text += " — shaders must compile before Play"
+            self.cache_label.set_subtitle(cache_text)
             parts = [f"{n} {sz / 1e9:.1f} GB" for n, sz in sorted(rep["sizes"].items(), key=lambda kv: -kv[1]) if sz >= 5e6]
             self.cache_size.set_subtitle(f"{rep['total'] / 1e9:.1f} GB  ({', '.join(parts)})" if parts else "Nothing yet")
             self.cache_when.set_subtitle(time.strftime("%b %d, %H:%M", time.localtime(rep["newest"])) if rep["newest"] else "—")
@@ -1246,7 +1286,8 @@ def run_gui() -> None:
 
         # --- running ---------------------------------------------------------------------
         def on_launch(self, _b):
-            self.start("preload-play" if self.collect().get("preload_first") else "play")
+            cfg = self.collect()
+            self.start("preload-play" if cfg.get("preload_first") or not shaders_ready(cfg) else "play")
 
         def on_preload(self, _b):
             self.start("preload")
