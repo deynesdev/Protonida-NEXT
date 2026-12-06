@@ -19,7 +19,7 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU8, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
-use windows::Win32::Graphics::Direct3D12::ID3D12Resource;
+use windows::Win32::Graphics::Direct3D12::{ID3D12Heap, ID3D12Resource};
 
 use crate::host::{HostList, host};
 use crate::watch::PAGE;
@@ -154,6 +154,19 @@ pub(crate) struct Shadow {
     before_me: Mutex<Vec<std::sync::Weak<Shadow>>>,
     /// With [`grow`]: a longer window took this one's place ([`TAKEN_OVER`]).
     taken_over: std::sync::atomic::AtomicBool,
+    /// Fed graphics heap (`crate::heapfeed`): one zeroed device-local card
+    /// buffer fed via the copy queue at title announcements, never refreshed,
+    /// guarded, compared, or copied back.
+    fed: bool,
+    /// Host heap backing the fed heap buffer and shifted element-grid aliases
+    /// ([`Shadow::on_element`]).
+    lines: Option<Lines>,
+}
+
+struct Lines {
+    heap: ID3D12Heap,
+    bytes: u64,
+    made: Mutex<Vec<(u64, ID3D12Resource)>>,
 }
 
 /// From crossducking/RAZDA4A-XEN 76b58130 via vix0e0e/VIctory-LITE e66dcc25
@@ -5969,6 +5982,65 @@ impl Shadow {
         watched != NOT_WATCHED && (watched != GUARDED || !crate::watch::light())
     }
 
+    /// Fed graphics heap (`crate::heapfeed`): one device-local buffer over a
+    /// dedicated heap so shifted-grid buffers can be placed on demand
+    /// ([`Shadow::on_element`]).
+    fn fed_copy(start: u64, len: u64) -> Option<Shadow> {
+        let size = len.next_multiple_of(1 << 16);
+        let (buffer, heap) = host()?.uav_buffer_in_heap(size)?;
+        crate::host::name(&buffer, || {
+            format!("the title's graphics heap {start:#x}+{len:#x}, fed in the card's memory")
+        });
+        // SAFETY: a live buffer.
+        let gpu = unsafe { buffer.GetGPUVirtualAddress() };
+        let mut shadow = Shadow::new(buffer, std::ptr::null_mut(), gpu, start, len);
+        *shadow.watched.get_mut() = NOT_WATCHED;
+        shadow.fed = true;
+        shadow.lines = Some(Lines {
+            heap,
+            bytes: size,
+            made: Mutex::new(Vec::new()),
+        });
+        Some(shadow)
+    }
+
+    /// Whether this copy is the fed graphics heap (`crate::heapfeed`).
+    pub(crate) fn fed(&self) -> bool {
+        self.fed
+    }
+
+    /// Host buffer placed on a shifted 64 KiB line of the fed heap's backing
+    /// heap so `address` lies on a whole multiple of `element` bytes.
+    pub(crate) fn on_element(&self, address: u64, element: u64) -> Option<(ID3D12Resource, u64, u64)> {
+        let lines = self.lines.as_ref()?;
+        if element == 0 {
+            return None;
+        }
+        let offset = address.checked_sub(self.start)?;
+        let line = 1u64 << 16;
+        let k = (1..element).find(|&k| k * line <= offset && (offset - k * line).is_multiple_of(element))?;
+        let from = k * line;
+        if from >= lines.bytes {
+            return None;
+        }
+        let bytes = lines.bytes - from;
+        let mut made = lines.made.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(buffer) = made.iter().find(|m| m.0 == k) {
+            return Some((buffer.1.clone(), offset - from, bytes));
+        }
+        let buffer = host()?.uav_buffer_from(&lines.heap, from, bytes)?;
+        crate::host::name(&buffer, || {
+            format!("the title's graphics heap fed in the card's memory from {from:#x}, for typed views on an element")
+        });
+        tracing::debug!(
+            "fed graphics heap: placed {} MB buffer at {from:#x} of {} MB heap for {element}-byte typed views",
+            bytes >> 20,
+            lines.bytes >> 20
+        );
+        made.push((k, buffer.clone()));
+        Some((buffer, offset - from, bytes))
+    }
+
     /// The copy's own number (see the field).
     pub(crate) fn id(&self) -> u64 {
         self.id
@@ -6006,6 +6078,9 @@ impl Shadow {
     /// Brings `len` bytes at `address` up to date when `list` is submitted,
     /// and keeps the copy alive until the list is reset.
     pub(crate) fn refresh(self: &Arc<Self>, list: &HostList, address: u64, len: u64) {
+        if self.fed {
+            return;
+        }
         let len = len.min(self.start + self.len - address);
         #[cfg(feature = "diagnostics")]
         crate::facewatch::asked(self.face_side(), address, len);
@@ -6110,6 +6185,8 @@ impl Shadow {
             fallback: (0, crate::residency::Fallback::ViewCopy),
             before_me: Mutex::default(),
             taken_over: Default::default(),
+            fed: false,
+            lines: None,
         }
     }
 
@@ -6156,6 +6233,9 @@ impl Shadow {
     /// before the submission (a copy per declared range and submission);
     /// a GPU-side dirty mask would save that if big ranges make it slow.
     pub(crate) fn gpu_writes(self: &Arc<Self>, list: &HostList, address: u64, len: u64) {
+        if self.fed {
+            return;
+        }
         // A slot made before a longer window took the place of this one's
         // window may be what the shaders write through.
         self.forward(address, len, |before, address, len| before.gpu_writes(list, address, len));
@@ -6235,6 +6315,9 @@ impl Shadow {
     /// ([`title_memory_gpu_readonly`]) when `VICTORY_GPU_RO_SKIP` is enabled.
     pub(crate) fn shader_writes(self: &Arc<Self>, list: &HostList, address: u64, len: u64, pipeline: usize) {
         let _ = pipeline;
+        if self.fed {
+            return;
+        }
         #[cfg(windows)]
         crate::arena::mirror::census_wrote(address, len);
         if self.place.is_some() {
@@ -6376,7 +6459,7 @@ impl Shadow {
     /// memory (fresh snapshots cost ~2.3 million page faults per world
     /// frame).
     pub(crate) fn writing(&self, address: usize, len: usize) {
-        if self.place.is_some() {
+        if self.place.is_some() || self.fed {
             return;
         }
         let range = (address, address + len);
@@ -6522,7 +6605,7 @@ impl Shadow {
     /// [`Shadow::copy_back`]; `found`, if given, is the pieces of the range
     /// that differ from the snapshot, found beforehand ([`find_all`]).
     pub(crate) fn copy_back_with(&self, address: usize, len: usize, found: Option<Vec<(usize, usize)>>) -> usize {
-        if self.place.is_some() {
+        if self.place.is_some() || self.fed {
             return 0;
         }
         let snapshot = self.before.lock().unwrap_or_else(|e| e.into_inner());
@@ -6737,6 +6820,9 @@ impl Shadow {
     /// those of one of them (each once), and a range is done with when the
     /// last submission that declared it is ([`Flights`]).
     pub(crate) fn copy_back_done(&self, ranges: &[(usize, usize)]) {
+        if self.fed {
+            return;
+        }
         #[cfg(feature = "diagnostics")]
         crate::facewatch::landed(self.face_side(), ranges);
         if self.place.is_some() {
@@ -7164,8 +7250,8 @@ impl Shadow {
     }
 
     fn update_ranges(&self, address: usize, len: usize) -> usize {
-        // In place: the card reads title memory itself.
-        if self.place.is_some() {
+        // In place or fed heap: nothing pulled from title memory at submission.
+        if self.place.is_some() || self.fed {
             return 0;
         }
         let (start, end) = (self.start as usize, (self.start + self.len) as usize);
@@ -7213,7 +7299,7 @@ impl Shadow {
     /// nothing, and knows it without asking anything
     /// (`crate::watch::nothing_new`). `false` if it would have to ask.
     pub(crate) fn nothing_new(&self, address: usize, len: usize) -> bool {
-        if self.place.is_some() {
+        if self.place.is_some() || self.fed {
             return true;
         }
         let (start, end) = (self.start as usize, (self.start + self.len) as usize);
@@ -7253,7 +7339,7 @@ impl Shadow {
     /// with others'. Notes copied out can only be older than the copy's, so
     /// the answer can only be `false` more often.
     fn new_look(&self, from: usize, to: usize) -> Result<(usize, usize, Vec<u64>, u64), bool> {
-        if self.place.is_some() {
+        if self.place.is_some() || self.fed {
             return Err(true);
         }
         let (start, end) = (self.start as usize, (self.start + self.len) as usize);
@@ -7282,7 +7368,7 @@ impl Shadow {
     /// common (no pending shader writes) path.
     #[allow(dead_code)] // the lock-free ask, not wired into the sweep yet
     pub(crate) fn nothing_new_with(&self, ahead: &[(usize, usize)], address: usize, len: usize) -> bool {
-        if self.place.is_some() {
+        if self.place.is_some() || self.fed {
             return true;
         }
         let (start, end) = (self.start as usize, (self.start + self.len) as usize);
@@ -7907,6 +7993,8 @@ impl Shadow {
     pub(crate) fn landing_class(&self) -> crate::copycount::Held {
         let kind = if self.place.is_some() {
             if self.window { "placed window" } else { "placed" }
+        } else if self.fed {
+            "fed graphics heap"
         } else if self.window && self.mapped {
             "window in card memory mapped"
         } else if self.window {
@@ -7997,7 +8085,7 @@ impl Shadow {
     /// is declared written by it, and its sends are taken.
     pub(crate) fn placed_copy(&self, address: usize, bytes: &[u8]) {
         let (from, to) = self.inside(address, bytes.len());
-        if from >= to || self.place.is_some() {
+        if from >= to || self.place.is_some() || self.fed {
             return;
         }
         let bytes = &bytes[self.start as usize + from - address..][..to - from];
@@ -9172,6 +9260,9 @@ fn take_longer() -> bool {
 
 /// The copy [`find`] gives for a range inside a title buffer, if it was made.
 pub(crate) fn peek(address: u64, len: u64) -> Option<Arc<Shadow>> {
+    if let Some(fed) = crate::heapfeed::copy_holding(address, len.max(1)) {
+        return Some(fed.clone());
+    }
     let end = address.checked_add(len.max(1))?;
     let state = buffers_read();
     let key = find_buffer(&state.map, state.max_size(), address, end)?;
@@ -9330,7 +9421,58 @@ fn lookup(address: u64, len: u64, any: bool) -> Option<Arc<Shadow>> {
     }
 }
 
+/// Outermost registered title buffer of the graphics heap (`GRAPHICS_HEAP = 0x27`)
+/// containing `key` (`[start, end)`), so feeding uses one backing buffer for the
+/// entire heap regardless of which interior buffer is queried first.
+fn heap_buffer(map: &BTreeMap<(u64, usize), Entry>, key: (u64, usize)) -> Option<(u64, u64)> {
+    let end = map.get(&key)?.end;
+    if !crate::regions::in_graphics_heap(key.0 as usize, end as usize) {
+        return None;
+    }
+    map.range(..=(key.0, usize::MAX))
+        .filter(|(k, e)| e.end >= end && crate::regions::in_graphics_heap(k.0 as usize, e.end as usize))
+        .map(|(k, e)| (k.0, e.end))
+        .min_by_key(|&(start, end)| (start, std::cmp::Reverse(end)))
+}
+
+/// Returns or creates the fed graphics heap copy covering `[start, start + len)`,
+/// sized to `[from, to)` when created for the first time. Called with `BUFFERS` unlocked.
+fn fed_for(start: u64, len: u64, from: u64, to: u64) -> Option<Arc<Shadow>> {
+    static MAKING: Mutex<()> = Mutex::new(());
+    let making = MAKING.lock().unwrap_or_else(|e| e.into_inner());
+    if !crate::heapfeed::feeding(start, len) {
+        return None;
+    }
+    if let Some(fed) = crate::heapfeed::holding(start, len) {
+        return Some(fed);
+    }
+    if crate::heapfeed::made() {
+        crate::heapfeed::beside(start, len);
+        return None;
+    }
+    let fed = Shadow::fed_copy(from, to - from).map(Arc::new);
+    if let Some(fed) = &fed
+        && crate::heapfeed::fill(fed)
+    {
+        return Some(fed.clone());
+    }
+    let filled = crate::heapfeed::holding(start, len);
+    if filled.is_none() {
+        crate::heapfeed::refused(
+            start,
+            len,
+            "its card buffer, or upload memory for its first fill, could not be made",
+        );
+    }
+    drop(making);
+    drop(fed);
+    filled
+}
+
 fn lookup_buffer(address: u64, len: u64) -> BufferHit {
+    if let Some(fed) = crate::heapfeed::copy_holding(address, len.max(1)) {
+        return BufferHit::Found(Some(fed.clone()));
+    }
     let quick = quick_find();
     if quick && let Some(shadow) = found(address, len) {
         return BufferHit::Found(Some(shadow));
@@ -9354,6 +9496,43 @@ fn lookup_buffer(address: u64, len: u64) -> BufferHit {
                 return BufferHit::Miss;
             }
         }
+    }
+    let (key, fed_plan) = {
+        let state = buffers();
+        let Some(key) = find_buffer(&state.map, state.max_size(), address, end) else {
+            return BufferHit::Miss;
+        };
+        let Some(entry) = state.map.get(&key) else {
+            return BufferHit::Found(None);
+        };
+        if let Some(shadow) = &entry.shadow {
+            return BufferHit::Found(Some(shadow.clone()));
+        }
+        let len = entry.end - key.0;
+        let fed_plan = (crate::regions::in_graphics_heap(key.0 as usize, entry.end as usize)
+            && crate::heapfeed::feeding(key.0, len))
+        .then(|| {
+            let heap = if !crate::heapfeed::made() {
+                heap_buffer(&state.map, key)
+            } else {
+                None
+            };
+            let (from, to) = heap.unwrap_or((key.0, entry.end));
+            (len, from, to)
+        });
+        (key, fed_plan)
+    };
+    if let Some((fed_len, from, to)) = fed_plan
+        && let Some(fed) = fed_for(key.0, fed_len, from, to)
+    {
+        let mut state = buffers();
+        if let Some(entry) = state.map.get_mut(&key) {
+            if entry.shadow.is_none() {
+                entry.shadow = Some(fed.clone());
+            }
+            return BufferHit::Found(entry.shadow.clone());
+        }
+        return BufferHit::Found(Some(fed));
     }
     let mut state = buffers();
     let Some(key) = find_buffer(&state.map, state.max_size(), address, end) else {

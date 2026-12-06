@@ -4448,7 +4448,7 @@ pub fn stream_written(at: usize, len: usize, all_views: bool) {
 
 /// The kernel writes title memory `[at, at + len)` until what this returns
 /// is dropped ([`kernel_writing`]).
-pub struct KernelWrite(usize, usize, #[allow(dead_code)] crate::arena::Noting);
+pub struct KernelWrite(usize, usize, usize, usize, #[allow(dead_code)] crate::arena::Noting);
 
 /// The runtime is about to have the kernel write title memory
 /// `[at, at + len)` (a file read): its guarded blocks are opened, as by
@@ -4484,11 +4484,14 @@ pub fn kernel_writing(at: usize, len: usize) -> KernelWrite {
     // The arena uploaded on write: noted now and again when the read is
     // done (the bytes are in when this is dropped).
     crate::arena::wrote(at, len);
-    KernelWrite(first, if len == 0 { first } else { last }, crate::arena::Noting::new(at, len))
+    KernelWrite(first, if len == 0 { first } else { last }, at, len, crate::arena::Noting::new(at, len))
 }
 
 impl Drop for KernelWrite {
     fn drop(&mut self) {
+        if self.3 != 0 {
+            crate::heapfeed::layer_wrote(self.2, self.3);
+        }
         if self.0 == self.1 {
             return;
         }
@@ -4569,6 +4572,7 @@ fn written_by(_channel: &'static str, at: usize, len: usize, pages: bool) {
     // The arena uploaded on write: the bytes are in (whatever
     // `VICTORY_PAGE_WRITES` says below, which is of the guards).
     crate::arena::wrote(at, len);
+    crate::heapfeed::layer_wrote(at, len);
     let mode = page_writes();
     let end = at.saturating_add(len);
     if pages {

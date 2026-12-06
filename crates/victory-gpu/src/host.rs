@@ -71,6 +71,9 @@ pub(crate) struct Host {
     /// With [`relay_copy`]: the card's copy queue and the list for it, made
     /// once ([`Host::relay_copying`]); `None` inside if they could not be.
     relay_copying: OnceLock<Option<(Prelude, ID3D12CommandQueue)>>,
+    /// Dedicated copy queue for asynchronous uploads ahead of host submissions
+    /// ([`Host::copy_send`], [`Host::behind_copies`]).
+    feed_copying: OnceLock<Option<FeedCopyQueue>>,
 }
 
 // SAFETY: D3D12 devices, queues, fences and descriptor heaps are
@@ -2010,6 +2013,7 @@ fn create() -> anyhow::Result<Host> {
             fallback_view: OnceLock::new(),
             fallback_sampler: OnceLock::new(),
             relay_copying: OnceLock::new(),
+            feed_copying: OnceLock::new(),
         })
     }
 }
@@ -10396,6 +10400,7 @@ impl Host {
             h.firsts.iter_mut().for_each(|first| *first += 1);
         }
         let cuts: Vec<usize> = h.parts.iter().filter_map(|&n| h.firsts.get(n).copied()).collect();
+        self.behind_copies(&self.queue);
         // SAFETY: closed lists; the fence is ours, and its value was given
         // under the submission lock, in the order of this thread's sends.
         let signalled = unsafe {
@@ -10976,6 +10981,9 @@ impl Host {
         batch.fill();
         next("submit: the last refreshes");
         batch.flush();
+        if crate::heapfeed::queued() {
+            crate::heapfeed::send(self, this_submission);
+        }
         crate::watch::ask_once_end();
         split.part(2);
         next("submit: snapshots");
@@ -11157,6 +11165,7 @@ impl Host {
             if !put_beside.is_empty() {
                 beside::send(&self.device, &self.queue, runs, &put_beside);
             }
+            self.behind_copies(&self.queue);
             // SAFETY: closed lists; the fence is ours.
             let signalled = unsafe {
                 let mut from = 0;
@@ -11230,6 +11239,7 @@ impl Host {
         for (i, group) in groups.iter().enumerate() {
             *submitted += 1;
             let started = std::time::Instant::now();
+            self.behind_copies(&self.queue);
             // SAFETY: closed lists; the fence and event are ours.
             unsafe {
                 before_send(&self.queue);
@@ -15356,6 +15366,9 @@ fn copy_mapped_now(dst: *mut u8, src: *const u8, len: usize, title_dst: bool) {
     #[cfg(feature = "diagnostics")]
     crate::copystat::add(crate::copystat::C::MoveUs, moved.elapsed().as_micros() as u64);
     if whole {
+        if title_dst {
+            crate::heapfeed::layer_wrote(dst as usize, len);
+        }
         return;
     }
     // The copy failed: a source page is not there, or the destination is
@@ -15376,6 +15389,9 @@ fn copy_mapped_now(dst: *mut u8, src: *const u8, len: usize, title_dst: bool) {
     }
     #[cfg(feature = "diagnostics")]
     crate::copystat::add(crate::copystat::C::SparseUs, sparse.elapsed().as_micros() as u64);
+    if title_dst {
+        crate::heapfeed::layer_wrote(dst as usize, len);
+    }
 }
 
 /// After a failed bulk read into host memory, skip contiguous holes. Never
@@ -15563,6 +15579,11 @@ fn read_plain(src: *const u8, dst: *mut u8, len: usize) -> bool {
     // SAFETY: the destination is mapped writable memory of `len` bytes; the
     // kernel checks the source.
     unsafe { ReadProcessMemory(GetCurrentProcess(), src.cast(), dst.cast(), len, &mut done) != 0 }
+}
+
+/// Reads title memory `[src, src + dst.len())` into `dst` (safe-copy or `ReadProcessMemory` fallback).
+pub(crate) fn read_title(src: *const u8, dst: &mut [u8]) -> bool {
+    read_plain(src, dst.as_mut_ptr(), dst.len())
 }
 
 #[link(name = "ntdll", kind = "raw-dylib")]
@@ -17044,6 +17065,9 @@ impl Meter {
         land_diff::line(frames);
         crate::mesh_rest::line(frames);
         crate::heap_marks::line(frames);
+        crate::heapfeed::line(frames);
+        copy_line(frames);
+        crate::heapfeed::trim_uploads(FINISHED.load(Ordering::Acquire), coarse_ms());
         #[cfg(feature = "diagnostics")]
         split_line(frames);
         {
@@ -19121,6 +19145,383 @@ impl Host {
             }
         }
     }
+
+    /// A zeroed device-local unordered-access buffer placed at offset 0 of a
+    /// dedicated heap of `size` bytes so additional placed resources can alias the
+    /// same backing on shifted byte grids ([`Host::uav_buffer_from`]).
+    pub(crate) fn uav_buffer_in_heap(&self, size: u64) -> Option<(ID3D12Resource, ID3D12Heap)> {
+        MADE[4].fetch_add(1, Ordering::Relaxed);
+        MADE[5].fetch_add(size, Ordering::Relaxed);
+        let desc = D3D12_HEAP_DESC {
+            SizeInBytes: size.max(1),
+            Properties: D3D12_HEAP_PROPERTIES {
+                Type: D3D12_HEAP_TYPE_DEFAULT,
+                ..Default::default()
+            },
+            Alignment: 0,
+            Flags: D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS,
+        };
+        let mut heap: Option<ID3D12Heap> = None;
+        // SAFETY: plain heap creation on a live device.
+        let made = unsafe { self.device.CreateHeap(&desc, &mut heap) };
+        let heap = match made.ok().and(heap) {
+            Some(heap) => heap,
+            None => {
+                tracing::warn!(size, "host buffers: no heap in the card's memory for fed graphics heap");
+                return None;
+            }
+        };
+        let buffer = self.uav_buffer_from(&heap, 0, size)?;
+        hot(&self.device, &buffer);
+        crate::residency::placed(&buffer, size);
+        Some((buffer, heap))
+    }
+
+    /// A device-local unordered-access buffer of `size` bytes placed at `from`
+    /// bytes (64 KiB aligned) inside an existing `heap`.
+    pub(crate) fn uav_buffer_from(&self, heap: &ID3D12Heap, from: u64, size: u64) -> Option<ID3D12Resource> {
+        let desc = D3D12_RESOURCE_DESC {
+            Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
+            Width: size.max(1),
+            Height: 1,
+            DepthOrArraySize: 1,
+            MipLevels: 1,
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
+            Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
+            Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+            ..Default::default()
+        };
+        let mut buffer: Option<ID3D12Resource> = None;
+        // SAFETY: `heap` is live and `from..from + size` lies within its size.
+        let made = unsafe {
+            self.device.CreatePlacedResource(
+                heap,
+                from,
+                &desc,
+                D3D12_RESOURCE_STATE_COMMON,
+                None,
+                &mut buffer,
+            )
+        };
+        match made {
+            Ok(()) => buffer,
+            Err(e) => {
+                tracing::warn!(error = %e, from, size, "host buffers: no unordered-access buffer placed in its heap");
+                None
+            }
+        }
+    }
+}
+
+/// What a copy on the dedicated copy queue carries (for per-frame counts).
+#[derive(Clone, Copy)]
+#[repr(usize)]
+pub(crate) enum CopyClass {
+    Heap = 0,
+    #[allow(dead_code)]
+    Object = 1,
+    #[allow(dead_code)]
+    Taken = 2,
+    #[allow(dead_code)]
+    Pieces = 3,
+}
+
+const FEED_COPY_CLASSES: usize = 4;
+const FEED_COPY_LIST_COUNT: usize = 2 * FEED_COPY_CLASSES;
+const FEED_COPY_SIGNAL_COUNT: usize = 2 * FEED_COPY_CLASSES + 1;
+static FEED_COPY_COUNTS: [std::sync::atomic::AtomicU64; 2 * FEED_COPY_CLASSES + 2] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 2 * FEED_COPY_CLASSES + 2];
+static FEED_COPY_WAITS: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+
+/// A copy the dedicated copy queue makes ([`Host::copy_send`]): `len` bytes
+/// from `offset` of upload buffer `from` to offset `at` of `to`.
+pub(crate) struct CopyUp {
+    pub(crate) class: CopyClass,
+    pub(crate) to: ID3D12Resource,
+    pub(crate) from: ID3D12Resource,
+    pub(crate) offset: u64,
+    pub(crate) at: u64,
+    pub(crate) len: u64,
+}
+
+struct FeedCopyQueue {
+    queue: ID3D12CommandQueue,
+    fence: ID3D12Fence,
+    sent: std::sync::atomic::AtomicU64,
+    unsignalled: std::sync::atomic::AtomicBool,
+    waited: Mutex<Vec<(usize, u64)>>,
+    lists: Mutex<Vec<(u64, ID3D12CommandAllocator, ID3D12GraphicsCommandList)>>,
+}
+
+// SAFETY: D3D12 queues, fences, command allocators and command lists are free-threaded;
+// each in-flight allocator is reused only after its associated fence value completes.
+unsafe impl Send for FeedCopyQueue {}
+// SAFETY: all interior state is synchronized behind `Mutex` and atomics.
+unsafe impl Sync for FeedCopyQueue {}
+
+#[derive(Default)]
+struct CopySpans(std::collections::BTreeMap<u64, u64>);
+
+impl CopySpans {
+    fn covers(&self, from: u64, to: u64) -> bool {
+        self.0.range(..=from).next_back().is_some_and(|(_, &end)| end >= to)
+    }
+
+    fn meets(&self, from: u64, to: u64) -> bool {
+        self.0.range(..to).next_back().is_some_and(|(_, &end)| end > from)
+    }
+
+    fn add(&mut self, mut from: u64, mut to: u64) {
+        if let Some((&a, &b)) = self.0.range(..=from).next_back()
+            && b >= from
+        {
+            from = a;
+            to = to.max(b);
+        }
+        let inside: Vec<u64> = self.0.range(from..=to).map(|(&a, _)| a).collect();
+        for a in inside {
+            if let Some(b) = self.0.remove(&a) {
+                to = to.max(b);
+            }
+        }
+        self.0.insert(from, to);
+    }
+}
+
+/// Orders `copies` `(to_key, at, len)` into disjoint runs while dropping copies
+/// completely overwritten by later copies in the slice.
+fn copy_runs(copies: &[(usize, u64, u64)]) -> Vec<Vec<usize>> {
+    let mut later: std::collections::HashMap<usize, CopySpans> = std::collections::HashMap::new();
+    let mut kept = vec![false; copies.len()];
+    for (i, &(to, at, len)) in copies.iter().enumerate().rev() {
+        if len == 0 {
+            continue;
+        }
+        let spans = later.entry(to).or_default();
+        if !spans.covers(at, at + len) {
+            kept[i] = true;
+            spans.add(at, at + len);
+        }
+    }
+    let mut runs: Vec<Vec<usize>> = Vec::new();
+    let mut run: std::collections::HashMap<usize, CopySpans> = std::collections::HashMap::new();
+    for (i, &(to, at, len)) in copies.iter().enumerate().filter(|(i, _)| kept[*i]) {
+        if runs.is_empty() || run.get(&to).is_some_and(|s| s.meets(at, at + len)) {
+            runs.push(Vec::new());
+            run.clear();
+        }
+        run.entry(to).or_default().add(at, at + len);
+        if let Some(last) = runs.last_mut() {
+            last.push(i);
+        }
+    }
+    runs
+}
+
+/// Coalesces adjacent copies within a disjoint run when both source and destination
+/// ranges are strictly contiguous inside the same D3D12 buffers.
+fn merge_contiguous_indices(
+    items: &[(usize, usize, u64, u64, u64)],
+    run: &[usize],
+) -> Vec<(usize, u64, u64, u64)> {
+    let mut merged: Vec<(usize, u64, u64, u64)> = Vec::with_capacity(run.len());
+    for &idx in run {
+        let (to, from, at, offset, len) = items[idx];
+        if let Some(prev) = merged.last_mut() {
+            let (p_to, p_from, _, _, _) = items[prev.0];
+            if p_to == to
+                && p_from == from
+                && prev.1 + prev.3 == at
+                && prev.2 + prev.3 == offset
+            {
+                prev.3 += len;
+                continue;
+            }
+        }
+        merged.push((idx, at, offset, len));
+    }
+    merged
+}
+
+impl Host {
+    fn feed_copying(&self) -> Option<&FeedCopyQueue> {
+        self.feed_copying
+            .get_or_init(|| {
+                // SAFETY: plain D3D12 copy queue and fence creation on a live device.
+                let made = unsafe {
+                    (|| -> windows::core::Result<FeedCopyQueue> {
+                        let queue: ID3D12CommandQueue = self.device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC {
+                            Type: D3D12_COMMAND_LIST_TYPE_COPY,
+                            Priority: D3D12_COMMAND_QUEUE_PRIORITY_HIGH.0,
+                            ..Default::default()
+                        })?;
+                        let fence: ID3D12Fence = self.device.CreateFence(0, D3D12_FENCE_FLAG_NONE)?;
+                        Ok(FeedCopyQueue {
+                            queue,
+                            fence,
+                            sent: std::sync::atomic::AtomicU64::new(0),
+                            unsignalled: std::sync::atomic::AtomicBool::new(false),
+                            waited: Mutex::new(Vec::new()),
+                            lists: Mutex::new(Vec::new()),
+                        })
+                    })()
+                };
+                made.inspect_err(|e| {
+                    tracing::warn!(error = %e, "no copy queue for the fed graphics heap");
+                })
+                .ok()
+            })
+            .as_ref()
+    }
+
+    fn take_feed_copy_list(
+        &self,
+        cq: &FeedCopyQueue,
+    ) -> windows::core::Result<(ID3D12CommandAllocator, ID3D12GraphicsCommandList)> {
+        // SAFETY: plain fence query; allocators whose recorded fence value is
+        // already reached are idle on the copy queue.
+        let completed = unsafe { cq.fence.GetCompletedValue() };
+        let reused = {
+            let mut pool = cq.lists.lock().unwrap_or_else(|e| e.into_inner());
+            pool.iter()
+                .position(|(val, ..)| *val <= completed)
+                .map(|i| {
+                    let (_, alloc, list) = pool.swap_remove(i);
+                    (alloc, list)
+                })
+        };
+        if let Some((alloc, list)) = reused {
+            // SAFETY: `alloc` is idle because its fence value has completed.
+            unsafe {
+                alloc.Reset()?;
+                list.Reset(&alloc, None)?;
+            }
+            return Ok((alloc, list));
+        }
+        // SAFETY: plain allocator and list creation on a live device.
+        unsafe {
+            let alloc: ID3D12CommandAllocator = self.device.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_COPY)?;
+            let list: ID3D12GraphicsCommandList =
+                self.device.CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_COPY, &alloc, None)?;
+            Ok((alloc, list))
+        }
+    }
+
+    /// Sends `copies` in disjoint ordered runs on the dedicated copy queue ahead
+    /// of the next host queue execution (`Host::behind_copies`).
+    pub(crate) fn copy_send(&self, _number: u64, copies: &[CopyUp]) {
+        if copies.is_empty() {
+            return;
+        }
+        let Some(cq) = self.feed_copying() else {
+            fail(format_args!("no dedicated copy queue for heap uploads"));
+        };
+        let places: Vec<(usize, u64, u64)> = copies
+            .iter()
+            .map(|c| (c.to.as_raw() as usize, c.at, c.len))
+            .collect();
+        let keys: Vec<(usize, usize, u64, u64, u64)> = copies
+            .iter()
+            .map(|c| (c.to.as_raw() as usize, c.from.as_raw() as usize, c.at, c.offset, c.len))
+            .collect();
+        for run in copy_runs(&places) {
+            let merged = merge_contiguous_indices(&keys, &run);
+            let (alloc, list) = match self.take_feed_copy_list(cq) {
+                Ok(pair) => pair,
+                Err(e) => fail(format_args!("no copy command list for heap uploads ({e})")),
+            };
+            // SAFETY: `list` is open; `copies`' source and destination buffers remain live until submission finishes.
+            let sent = unsafe {
+                (|| -> windows::core::Result<()> {
+                    for &(idx, at, offset, len) in &merged {
+                        let copy = &copies[idx];
+                        list.CopyBufferRegion(&copy.to, at, &copy.from, offset, len);
+                    }
+                    list.Close()?;
+                    cq.queue.ExecuteCommandLists(&[Some(list.cast()?)]);
+                    Ok(())
+                })()
+            };
+            if let Err(e) = sent {
+                fail(format_args!("copies could not be sent on the copy queue ({e})"));
+            }
+            let retire_at = cq.sent.load(Ordering::Acquire) + 1;
+            cq.lists.lock().unwrap_or_else(|e| e.into_inner()).push((retire_at, alloc, list));
+            for &i in &run {
+                let copy = &copies[i];
+                FEED_COPY_COUNTS[2 * copy.class as usize].fetch_add(1, Ordering::Relaxed);
+                FEED_COPY_COUNTS[2 * copy.class as usize + 1].fetch_add(copy.len, Ordering::Relaxed);
+            }
+            FEED_COPY_COUNTS[FEED_COPY_LIST_COUNT].fetch_add(1, Ordering::Relaxed);
+            cq.unsignalled.store(true, Ordering::Release);
+        }
+    }
+
+    /// Orders `queue` behind everything sent to the dedicated copy queue so far.
+    pub(crate) fn behind_copies(&self, queue: &ID3D12CommandQueue) {
+        let Some(cq) = self.feed_copying.get().and_then(Option::as_ref) else {
+            return;
+        };
+        if cq.unsignalled.swap(false, Ordering::AcqRel) {
+            let value = cq.sent.load(Ordering::Acquire) + 1;
+            // SAFETY: `cq.queue` and `cq.fence` are live D3D12 objects owned by `self`.
+            if let Err(e) = unsafe { cq.queue.Signal(&cq.fence, value) } {
+                fail(format_args!("the copy queue's fence could not be signalled ({e})"));
+            }
+            cq.sent.store(value, Ordering::Release);
+            FEED_COPY_COUNTS[FEED_COPY_SIGNAL_COUNT].fetch_add(1, Ordering::Relaxed);
+        }
+        let value = cq.sent.load(Ordering::Acquire);
+        if value == 0 {
+            return;
+        }
+        let key = queue.as_raw() as usize;
+        {
+            let mut waited = cq.waited.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(entry) = waited.iter_mut().find(|(k, _)| *k == key) {
+                if value <= entry.1 {
+                    return;
+                }
+                entry.1 = value;
+            } else {
+                waited.push((key, value));
+            }
+        }
+        FEED_COPY_WAITS[0].fetch_add(1, Ordering::Relaxed);
+        // SAFETY: plain fence completion query.
+        if unsafe { cq.fence.GetCompletedValue() } >= value {
+            return;
+        }
+        // SAFETY: `queue` is a live queue and `cq.fence` will reach `value` from the signal above.
+        if let Err(e) = unsafe { queue.Wait(&cq.fence, value) } {
+            fail(format_args!("host queue could not wait on copy queue ({e})"));
+        }
+        FEED_COPY_WAITS[1].fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+fn copy_line(frames: f64) {
+    let c: [u64; 2 * FEED_COPY_CLASSES + 2] =
+        std::array::from_fn(|i| FEED_COPY_COUNTS[i].swap(0, Ordering::Relaxed));
+    let waits = FEED_COPY_WAITS.each_ref().map(|w| w.swap(0, Ordering::Relaxed));
+    if c.iter().all(|&v| v == 0) && waits == [0, 0] {
+        return;
+    }
+    let n = |v: u64| v as f64 / frames;
+    let mb = |v: u64| v as f64 / 1e6 / frames;
+    let h = (n(c[0]), mb(c[1]));
+    tracing::debug!(
+        "copy queue per frame: fed heap {:.1} ({:.2} MB), {:.1} lists, {:.1} fence signals, waits {:.1} (gpu-waited {:.1})",
+        h.0,
+        h.1,
+        n(c[FEED_COPY_LIST_COUNT]),
+        n(c[FEED_COPY_SIGNAL_COUNT]),
+        n(waits[0]),
+        n(waits[1]),
+    );
 }
 
 /// For adapters without device-removed data (the software one): the last
@@ -21534,6 +21935,29 @@ void main(uint3 tid : SV_DispatchThreadID) {
             after_sub_us * SUBS_PER_FRAME as f64,
             before_ns / after_ns,
         );
+    }
+
+    #[test]
+    fn copy_runs_drops_overwritten_and_splits_overlapping_runs() {
+        let copies = vec![
+            (1usize, 0u64, 64u64),  // 0: overwritten by 2
+            (1usize, 64u64, 64u64), // 1: disjoint from 2
+            (1usize, 0u64, 64u64),  // 2: later writer of 0..64
+            (1usize, 32u64, 64u64), // 3: overlaps 1 & 2 -> next run
+        ];
+        let runs = super::copy_runs(&copies);
+        assert_eq!(runs, vec![vec![1, 2], vec![3]]);
+    }
+
+    #[test]
+    fn merge_contiguous_indices_combines_adjacent_runs() {
+        let items = vec![
+            (10usize, 20usize, 0u64, 100u64, 64u64),
+            (10usize, 20usize, 64u64, 164u64, 32u64),
+            (10usize, 20usize, 128u64, 228u64, 16u64), // gap
+        ];
+        let merged = super::merge_contiguous_indices(&items, &[0, 1, 2]);
+        assert_eq!(merged, vec![(0, 0, 100, 96), (2, 128, 228, 16)]);
     }
 }
 

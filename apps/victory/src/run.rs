@@ -710,6 +710,10 @@ pub fn run(
     }
     if execute {
         install_stream_band(&image, build);
+        #[cfg(windows)]
+        if let Some(build) = build {
+            crate::heap_events::install(build.blake3, image.base());
+        }
     }
     if execute {
         let size = image.info().size_of_image as usize;

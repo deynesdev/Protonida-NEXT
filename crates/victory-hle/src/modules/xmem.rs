@@ -393,6 +393,7 @@ fn virtual_alloc_traced(
         // PAGE_GRAPHICS_EXECUTE_READ vs PAGE_GRAPHICS_READWRITE on split
         // sub-regions of a shared placed buffer).
         if !base.is_null() {
+            victory_gpu::title_region_reserved(base as usize, size, flags);
             note_gpu_protection(base as usize, size, asked);
         }
         return base;
@@ -534,9 +535,7 @@ fn virtual_alloc_traced(
         victory_gpu::title_memory_write_combined(at as usize, size);
     }
     if !at.is_null() {
-        if kind & MEM_RESERVE != 0 {
-            victory_gpu::title_region_reserved(at as usize, size, flags);
-        }
+        victory_gpu::title_region_reserved(at as usize, size, flags);
         // Fresh reservation (null-base or fixed-address): clear any stale
         // GPU-read-only records before applying this reservation's protection.
         if kind & MEM_RESERVE != 0

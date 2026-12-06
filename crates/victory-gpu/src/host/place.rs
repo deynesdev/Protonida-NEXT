@@ -438,7 +438,10 @@ unsafe fn wait_for_all(host: &Host, list: &HostList) {
 /// The host copy of `[src, src + len)` if shaders write it: what it holds at
 /// a place in a list is not what title memory holds at submission.
 fn shaders_own(src: usize, len: usize) -> Option<std::sync::Arc<Shadow>> {
-    crate::shadow::peek(src as u64, len as u64).filter(|s| owned(s.written(), s.in_place(), s.stores_kept(), by_address_sources()))
+    if let Some(fed) = crate::heapfeed::copy_holding(src as u64, len as u64) {
+        return Some(fed.clone());
+    }
+    crate::shadow::peek(src as u64, len as u64).filter(|s| s.fed() || owned(s.written(), s.in_place(), s.stores_kept(), by_address_sources()))
 }
 
 /// `VICTORY_BVH_SIZE_COPY=1` (off unless asked for): a source that shaders
@@ -505,7 +508,12 @@ impl HostList {
         let Some(host) = host() else {
             return false;
         };
-        let Some(to) = crate::shadow::peek(dst as u64, len as u64).filter(|s| !s.in_place()) else {
+        let to = if crate::heapfeed::holds(dst as u64, len as u64) || crate::heapfeed::holds(src as u64, len as u64) {
+            crate::shadow::find(dst as u64, len as u64)
+        } else {
+            crate::shadow::peek(dst as u64, len as u64)
+        };
+        let Some(to) = to.filter(|s| !s.in_place()) else {
             return false;
         };
         let own = shaders_own(src, len);
