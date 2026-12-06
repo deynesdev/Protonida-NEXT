@@ -2976,6 +2976,9 @@ fn view_home(
     len: u64,
     (stride, raw, format): (u32, bool, u32),
 ) -> std::sync::Arc<crate::shadow::Shadow> {
+    if shadow.fed() {
+        return shadow;
+    }
     let Some(offset) = shadow.offset_in(start).map(|_| shadow.offset(start)) else {
         return shadow;
     };
@@ -6900,20 +6903,27 @@ fn buffer_srv(
     let element = element_size(&desc);
     // SAFETY: a buffer view's union member.
     let buffer = unsafe { &mut desc.Anonymous.Buffer };
+    let mut resource = shadow.buffer.clone();
+    let mut width = shadow.width();
     if window.is_none() {
-        if element == 0 || offset % element != 0 {
-            once!(
-                offset,
-                element,
-                "buffer view not on an element of its host copy"
-            );
+        if element == 0 {
+            once!(offset, element, "buffer view not on an element of its host copy");
             return None;
+        }
+        if !offset.is_multiple_of(element) {
+            if let Some((alt_buf, alt_offset, alt_width)) = shadow.on_element(address, element) {
+                resource = alt_buf;
+                offset = alt_offset;
+                width = alt_width;
+            } else {
+                once!(offset, element, "buffer view not on an element of its host copy");
+                return None;
+            }
         }
         buffer.FirstElement += offset / element;
     }
     let (first, count, stride) = (buffer.FirstElement, buffer.NumElements, buffer.StructureByteStride);
     let raw = buffer.Flags.0 & D3D12_BUFFER_SRV_FLAG_RAW.0 != 0;
-    let width = shadow.width();
     if !buffer_view_ok(desc.Format, first, count, stride, raw, width, false) {
         REFUSED_VIEWS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         once!(
@@ -6935,7 +6945,7 @@ fn buffer_srv(
     // SAFETY: a live buffer and a slot of our heap.
     unsafe {
         host.device
-            .CreateShaderResourceView(&shadow.buffer, Some(&desc), at)
+            .CreateShaderResourceView(&resource, Some(&desc), at)
     };
     if let Some(twin) = twin {
         let window = twin_window(desc.Format, first, count, stride, raw, width);
@@ -6950,8 +6960,8 @@ fn buffer_srv(
             // SAFETY: a live buffer and a slot of our heap.
             let start = unsafe {
                 host.device
-                    .CreateShaderResourceView(&shadow.buffer, Some(&desc), twin);
-                shadow.buffer.GetGPUVirtualAddress() + first * 4
+                    .CreateShaderResourceView(&resource, Some(&desc), twin);
+                resource.GetGPUVirtualAddress() + first * 4
             };
             if by > 0 && !(beside(twin) && move_raw(twin, start, count.saturating_mul(4), by)) {
                 TWINS[2].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -6961,7 +6971,7 @@ fn buffer_srv(
             null_buffer_view(twin);
         }
     }
-    Some(Some(shadow.buffer.clone()))
+    Some(Some(resource))
 }
 
 /// An unordered access view of title buffer memory at `address` (`len`

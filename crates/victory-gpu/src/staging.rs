@@ -17,8 +17,6 @@
 //! makes upload memory is made with no lock held, since the submitting thread
 //! waits for the users' locks.
 
-#![allow(dead_code)]
-
 use windows::Win32::Graphics::Direct3D12::ID3D12Resource;
 
 use crate::host::host;

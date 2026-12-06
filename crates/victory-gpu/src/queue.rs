@@ -1220,6 +1220,7 @@ impl Written {
         }
         // A fence's value: the events waiting for it are set.
         crate::fence::written(at as usize, bytes);
+        crate::heapfeed::layer_wrote(at as usize, bytes);
     }
 }
 
