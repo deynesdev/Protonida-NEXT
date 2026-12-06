@@ -198,6 +198,8 @@ pub mod procmem;
 mod primitive;
 pub mod query;
 pub mod queue;
+pub mod regions;
+pub use regions::{title_region_freed, title_region_reserved};
 #[cfg(all(windows, feature = "diagnostics"))]
 pub mod replay;
 #[cfg(windows)]
@@ -222,6 +224,8 @@ mod memory;
 mod pairmiss;
 #[cfg(windows)]
 mod shadow;
+#[cfg(windows)]
+mod staging;
 #[cfg(windows)]
 mod tiles;
 pub mod signature;
