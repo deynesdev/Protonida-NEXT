@@ -440,6 +440,17 @@ def driver_cache_env(cache_dir: str) -> dict[str, str]:
     }
 
 
+def vkd3d_nvidia_env() -> dict[str, str]:
+    """vkd3d-proton defaults for NVIDIA Linux (docs/linux-proton.md):
+    - VK_NV_raw_access_chains triggers Xid 13 MMU faults (Marvisak/VIctory#542).
+    - VK_EXT_descriptor_heap triggers Xid 31 GPCCLIENT_GCC faults on NVIDIA 620+ (vkd3d-proton#3197).
+    """
+    return {
+        "VKD3D_CONFIG": "no_descriptor_heap",
+        "VKD3D_DISABLE_EXTENSIONS": "VK_NV_raw_access_chains",
+    }
+
+
 def prepare(cfg: dict, mode: str = "play") -> tuple[list[str], dict]:
     """Makes the folders, wineserver and DLLs ready; returns the command and environment.
 
@@ -467,6 +478,8 @@ def prepare(cfg: dict, mode: str = "play") -> tuple[list[str], dict]:
     for key in ("__GL_SHADER_DISK_CACHE_PATH", "VKD3D_SHADER_CACHE_PATH"):
         Path(env.get(key) or cache_env[key]).mkdir(parents=True, exist_ok=True)
     for key, val in cache_env.items():
+        env.setdefault(key, val)
+    for key, val in vkd3d_nvidia_env().items():
         env.setdefault(key, val)
     sl_dir = streamline_dir(cfg)
     if sl_dir is not None and not os.environ.get("VICTORY_STREAMLINE_DIR"):
@@ -794,6 +807,10 @@ def self_test() -> int:
         assert dcache["__GL_SHADER_DISK_CACHE_SIZE"] == "10737418240"
         assert dcache["__GL_SHADER_DISK_CACHE_SKIP_CLEANUP"] == "1"
         assert dcache["VKD3D_SHADER_CACHE_PATH"] == str(cdir / "vkd3d")
+        assert vkd3d_nvidia_env() == {
+            "VKD3D_CONFIG": "no_descriptor_heap",
+            "VKD3D_DISABLE_EXTENSIONS": "VK_NV_raw_access_chains",
+        }
     print("self-test ok")
     return 0
 
