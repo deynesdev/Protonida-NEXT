@@ -421,6 +421,9 @@ def prepare(cfg: dict, mode: str = "play") -> tuple[list[str], dict]:
         "VICTORY_CACHE_DIR": wine_path(cfg["cache_dir"]), "VICTORY_GAME_DIR": wine_path(str(Path(cfg["game_exe"]).parent)),
         "VICTORY_LOG": "info",
     })
+    # Wine 11.22+: fencing [4 GiB, 128 GiB) turns it into AREA_RESERVED on VirtualFree,
+    # which alloc_reserved_area (>= 4 GiB) and alloc_free_area both skip -> 16 GiB OOM.
+    env.setdefault("VICTORY_FENCE_DLSS_START", "0")
     sl_dir = streamline_dir(cfg)
     if sl_dir is not None and not os.environ.get("VICTORY_STREAMLINE_DIR"):
         env["VICTORY_STREAMLINE_DIR"] = wine_path(str(sl_dir))
@@ -439,7 +442,10 @@ def prepare(cfg: dict, mode: str = "play") -> tuple[list[str], dict]:
     cmd = ["systemd-run", "--user", "--scope", "-q", "-p", f"MemoryMax={cfg['memory_max_gb']}G", "-p", "MemorySwapMax=0", "wine", cfg["runtime"]]
     if mode == "preload":
         return cmd + ["preload", wine_path(str(Path(cfg["game_exe"]).parent))], env
-    cmd += ["play", wine_path(cfg["game_exe"]), "--dlss", "off", "--no-framegen-ready"]
+    cmd += ["play", wine_path(cfg["game_exe"]), "--dlss", "off", "--no-framegen-ready",
+            # Wine 11.22: fencing [4 GiB, 128 GiB) turns the window into AREA_RESERVED,
+            # where alloc_reserved_area refuses >= 4 GiB and alloc_free_area skips it.
+            "--set", "VICTORY_FENCE_DLSS_START=0"]
     if cfg.get("skip_intro"):
         # `intro`, not `1`: `1` also skips movies shown during play, and the title then waits on the skipped movie and
         # freezes (crates/victory-hle/src/modules/bink.rs). `intro` skips only the movies before the world is first drawn.
