@@ -428,6 +428,18 @@ def preflight(cfg: dict) -> str | None:
     return None
 
 
+def driver_cache_env(cache_dir: str) -> dict[str, str]:
+    """NVIDIA Vulkan and vkd3d-proton shader cache defaults kept inside cache_dir so other apps cannot evict them."""
+    root = Path(cache_dir)
+    return {
+        "__GL_SHADER_DISK_CACHE": "1",
+        "__GL_SHADER_DISK_CACHE_PATH": str(root / "nvidia"),
+        "__GL_SHADER_DISK_CACHE_SIZE": "10737418240",
+        "__GL_SHADER_DISK_CACHE_SKIP_CLEANUP": "1",
+        "VKD3D_SHADER_CACHE_PATH": str(root / "vkd3d"),
+    }
+
+
 def prepare(cfg: dict, mode: str = "play") -> tuple[list[str], dict]:
     """Makes the folders, wineserver and DLLs ready; returns the command and environment.
 
@@ -451,6 +463,11 @@ def prepare(cfg: dict, mode: str = "play") -> tuple[list[str], dict]:
     # Wine 11.22+: fencing [4 GiB, 128 GiB) turns it into AREA_RESERVED on VirtualFree,
     # which alloc_reserved_area (>= 4 GiB) and alloc_free_area both skip -> 16 GiB OOM.
     env.setdefault("VICTORY_FENCE_DLSS_START", "0")
+    cache_env = driver_cache_env(cfg["cache_dir"])
+    for key in ("__GL_SHADER_DISK_CACHE_PATH", "VKD3D_SHADER_CACHE_PATH"):
+        Path(env.get(key) or cache_env[key]).mkdir(parents=True, exist_ok=True)
+    for key, val in cache_env.items():
+        env.setdefault(key, val)
     sl_dir = streamline_dir(cfg)
     if sl_dir is not None and not os.environ.get("VICTORY_STREAMLINE_DIR"):
         env["VICTORY_STREAMLINE_DIR"] = wine_path(str(sl_dir))
@@ -771,6 +788,12 @@ def self_test() -> int:
         assert not shaders_ready({"cache_dir": str(cdir)})
         (cdir / "pipelines/adapters/gpu0/host-pipelines.bin").write_bytes(b"1234")
         assert shaders_ready({"cache_dir": str(cdir)})
+        dcache = driver_cache_env(str(cdir))
+        assert dcache["__GL_SHADER_DISK_CACHE"] == "1"
+        assert dcache["__GL_SHADER_DISK_CACHE_PATH"] == str(cdir / "nvidia")
+        assert dcache["__GL_SHADER_DISK_CACHE_SIZE"] == "10737418240"
+        assert dcache["__GL_SHADER_DISK_CACHE_SKIP_CLEANUP"] == "1"
+        assert dcache["VKD3D_SHADER_CACHE_PATH"] == str(cdir / "vkd3d")
     print("self-test ok")
     return 0
 
