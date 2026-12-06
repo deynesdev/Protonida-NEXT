@@ -228,10 +228,9 @@ Not repeated here because this tree already has them: retired objects dropped as
 ### Latest nightly
 
 <!-- nightly:start -->
-**Latest nightly: [2026-12-06, `d2158ec`](https://github.com/deynesdev/Protonida-NEXT/releases/tag/nightly)**, built automatically from `main` after CI passed. Not tested on hardware; the tested release is the latest `vX.Y.Z`. New since the previous nightly or release:
+**Latest nightly: [2026-12-06, `a911e5f`](https://github.com/deynesdev/Protonida-NEXT/releases/tag/nightly)**, built automatically from `main` after CI passed. Not tested on hardware; the tested release is the latest `vX.Y.Z`. New since the previous nightly or release:
 
-- Keep 6 GB VRAM safe under Wine and make CBV 256B align opt-in (#31, `68761cf`)
-- Version 0.6.0 (#32, `d2158ec`)
+- Preserve shader cache across version bumps and gate uncompiled starts (#33, `a911e5f`)
 <!-- nightly:end -->
 
 ## Contributing
