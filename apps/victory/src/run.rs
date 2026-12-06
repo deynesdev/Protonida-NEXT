@@ -709,6 +709,9 @@ pub fn run(
         println!("prompts        gamepad pictures: CONTROLS is not KEYBOARD and MOUSE AND KEYBOARD is off");
     }
     if execute {
+        install_stream_band(&image, build);
+    }
+    if execute {
         let size = image.info().size_of_image as usize;
         // SAFETY: the image stays mapped, and nothing of it has run yet.
         unsafe { victory_loader::write_sites::apply_asked(&image_name, image.base(), size) };
@@ -2098,6 +2101,52 @@ fn apply_title_patches(
         );
     }
     Ok(())
+}
+
+#[cfg(windows)]
+static TEXTURE_DROP: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+#[cfg(windows)]
+fn stream_band_from(d2: f32, thresholds: &[f32], scale: f32, drop: u32) -> u32 {
+    let x = d2 * scale;
+    let i = thresholds.iter().position(|&t| t > x).unwrap_or(thresholds.len());
+    3u32.saturating_sub(i as u32).saturating_sub(drop)
+}
+
+#[cfg(windows)]
+extern "system" fn stream_band(d2: f32, thresholds: *const f32, n: u32, scale: f32) -> u32 {
+    let drop = TEXTURE_DROP.load(std::sync::atomic::Ordering::Relaxed);
+    if n == 0 || thresholds.is_null() {
+        return 3u32.saturating_sub(drop);
+    }
+    // SAFETY: the title passes `n` threshold floats as in `tex_stream_band_from_thresholds`.
+    let slice = unsafe { std::slice::from_raw_parts(thresholds, n as usize) };
+    stream_band_from(d2, slice, scale, drop)
+}
+
+/// Replaces `tex_stream_band_from_thresholds` when `VICTORY_TEXTURE_DROP=1` or `2`
+/// (ported from larp-fork, `GPL-3.0-or-later`), lowering streamed mip selection by
+/// that many levels to curb VRAM usage on constrained GPUs.
+#[cfg(windows)]
+fn install_stream_band(image: &victory_loader::LoadedImage, build: Option<&victory_game::KnownBuild>) {
+    let drop = std::env::var("VICTORY_TEXTURE_DROP")
+        .ok()
+        .and_then(|v| v.trim().parse::<u32>().ok())
+        .unwrap_or(0)
+        .min(2);
+    if drop == 0 {
+        return;
+    }
+    let Some(hook) = build.and_then(|b| b.stream_band) else {
+        eprintln!("texture drop   stream_band hook unavailable for this build; VICTORY_TEXTURE_DROP ignored");
+        return;
+    };
+    TEXTURE_DROP.store(drop, std::sync::atomic::Ordering::Relaxed);
+    // SAFETY: checked `hook.entry` at `base + hook.rva` before title threads start.
+    match unsafe { victory_loader::callhook::replace_fn(image.base() + hook.rva as usize, hook.entry, stream_band as *const () as usize) } {
+        Ok(()) => println!("texture drop   +{:#x} stream_band replaced: -{} mip level(s) (VICTORY_TEXTURE_DROP={drop})", hook.rva, drop),
+        Err(e) => eprintln!("texture drop   +{:#x} stream_band not replaced: {e}", hook.rva),
+    }
 }
 
 /// Bytes from hex digits.
