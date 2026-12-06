@@ -235,8 +235,20 @@ pub struct Fence {
 }
 
 /// Fences [`TITLE`] (see [`Fence`]); `None` when switched off.
+///
+/// Off by default under Wine (`VICTORY_FENCE_DLSS_START=1`: on there too).
+/// Reserving and releasing a run that starts inside Wine's reserved `low_range`
+/// (`< 8 GiB`) marks the whole span as `AREA_RESERVED` (`mem_area_remove_view`);
+/// in Wine 11.22+, `alloc_reserved_area` rejects `size >= 4 GiB` and
+/// `alloc_free_area` skips `AREA_RESERVED`, causing the title's 16 GiB
+/// `VirtualAlloc2` placeholder to fail with `STATUS_NO_MEMORY`.
 pub fn fence_title() -> Option<Fence> {
-    if !crate::toggled!("VICTORY_FENCE_DLSS_START") {
+    let on = match std::env::var("VICTORY_FENCE_DLSS_START").ok().as_deref() {
+        Some("0") => false,
+        Some("1") => true,
+        _ => !on_wine(),
+    };
+    if !on {
         return None;
     }
     let held = FENCE.write().unwrap_or_else(|e| e.into_inner());
