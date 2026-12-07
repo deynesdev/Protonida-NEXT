@@ -441,7 +441,7 @@ fn shaders_own(src: usize, len: usize) -> Option<std::sync::Arc<Shadow>> {
     if let Some(fed) = crate::heapfeed::copy_holding(src as u64, len as u64) {
         return Some(fed.clone());
     }
-    crate::shadow::peek(src as u64, len as u64).filter(|s| s.fed() || owned(s.written(), s.in_place(), s.stores_kept(), by_address_sources()))
+    crate::shadow::peek(src as u64, len as u64).filter(|s| s.fed() || s.owned() || owned(s.written(), s.in_place(), s.stores_kept(), by_address_sources()))
 }
 
 /// `VICTORY_BVH_SIZE_COPY=1` (off unless asked for): a source that shaders
@@ -508,7 +508,11 @@ impl HostList {
         let Some(host) = host() else {
             return false;
         };
-        let to = if crate::heapfeed::holds(dst as u64, len as u64) || crate::heapfeed::holds(src as u64, len as u64) {
+        let to = if crate::heapfeed::holds(dst as u64, len as u64)
+            || crate::heapfeed::holds(src as u64, len as u64)
+            || crate::regions::owned(dst, len)
+            || crate::regions::owned(src, len)
+        {
             crate::shadow::find(dst as u64, len as u64)
         } else {
             crate::shadow::peek(dst as u64, len as u64)

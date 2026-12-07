@@ -2976,7 +2976,7 @@ fn view_home(
     len: u64,
     (stride, raw, format): (u32, bool, u32),
 ) -> std::sync::Arc<crate::shadow::Shadow> {
-    if shadow.fed() {
+    if shadow.fed() || shadow.owned() {
         return shadow;
     }
     let Some(offset) = shadow.offset_in(start).map(|_| shadow.offset(start)) else {

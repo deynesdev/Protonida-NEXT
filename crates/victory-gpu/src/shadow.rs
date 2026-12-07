@@ -161,6 +161,9 @@ pub(crate) struct Shadow {
     /// Host heap backing the fed heap buffer and shifted element-grid aliases
     /// ([`Shadow::on_element`]).
     lines: Option<Lines>,
+    /// Memory owned exclusively by the GPU (`crate::regions::owned`): one
+    /// device-local buffer with no CPU mirror, never refreshed or copied back.
+    owned: bool,
 }
 
 struct Lines {
@@ -6009,6 +6012,32 @@ impl Shadow {
         self.fed
     }
 
+    /// Memory the GPU owns (`crate::regions::owned`): one zeroed device-local
+    /// buffer in the card's memory with no CPU mirror.
+    fn owned_copy(start: u64, len: u64, window: bool) -> Option<Shadow> {
+        let size = len.next_multiple_of(1 << 16);
+        let buffer = host()?.uav_buffer(size)?;
+        crate::host::name(&buffer, || format!("title memory {start:#x}+{len:#x}, the GPU's"));
+        // SAFETY: a live buffer.
+        let gpu = unsafe { buffer.GetGPUVirtualAddress() };
+        let mut shadow = Shadow::new(buffer, std::ptr::null_mut(), gpu, start, len);
+        *shadow.watched.get_mut() = NOT_WATCHED;
+        shadow.window = window;
+        shadow.owned = true;
+        tracing::trace!(
+            start = format_args!("{start:#x}"),
+            len,
+            window,
+            "host copy: of memory the GPU owns, made in the card's memory"
+        );
+        Some(shadow)
+    }
+
+    /// Whether this copy holds GPU-owned memory (`crate::regions::owned`).
+    pub(crate) fn owned(&self) -> bool {
+        self.owned && !self.fed
+    }
+
     /// Host buffer placed on a shifted 64 KiB line of the fed heap's backing
     /// heap so `address` lies on a whole multiple of `element` bytes.
     pub(crate) fn on_element(&self, address: u64, element: u64) -> Option<(ID3D12Resource, u64, u64)> {
@@ -6078,7 +6107,7 @@ impl Shadow {
     /// Brings `len` bytes at `address` up to date when `list` is submitted,
     /// and keeps the copy alive until the list is reset.
     pub(crate) fn refresh(self: &Arc<Self>, list: &HostList, address: u64, len: u64) {
-        if self.fed {
+        if self.fed || self.owned {
             return;
         }
         let len = len.min(self.start + self.len - address);
@@ -6187,6 +6216,7 @@ impl Shadow {
             taken_over: Default::default(),
             fed: false,
             lines: None,
+            owned: false,
         }
     }
 
@@ -6233,7 +6263,7 @@ impl Shadow {
     /// before the submission (a copy per declared range and submission);
     /// a GPU-side dirty mask would save that if big ranges make it slow.
     pub(crate) fn gpu_writes(self: &Arc<Self>, list: &HostList, address: u64, len: u64) {
-        if self.fed {
+        if self.fed || self.owned {
             return;
         }
         // A slot made before a longer window took the place of this one's
@@ -6315,7 +6345,7 @@ impl Shadow {
     /// ([`title_memory_gpu_readonly`]) when `VICTORY_GPU_RO_SKIP` is enabled.
     pub(crate) fn shader_writes(self: &Arc<Self>, list: &HostList, address: u64, len: u64, pipeline: usize) {
         let _ = pipeline;
-        if self.fed {
+        if self.fed || self.owned {
             return;
         }
         #[cfg(windows)]
@@ -6459,7 +6489,7 @@ impl Shadow {
     /// memory (fresh snapshots cost ~2.3 million page faults per world
     /// frame).
     pub(crate) fn writing(&self, address: usize, len: usize) {
-        if self.place.is_some() || self.fed {
+        if self.place.is_some() || self.fed || self.owned {
             return;
         }
         let range = (address, address + len);
@@ -6605,7 +6635,7 @@ impl Shadow {
     /// [`Shadow::copy_back`]; `found`, if given, is the pieces of the range
     /// that differ from the snapshot, found beforehand ([`find_all`]).
     pub(crate) fn copy_back_with(&self, address: usize, len: usize, found: Option<Vec<(usize, usize)>>) -> usize {
-        if self.place.is_some() || self.fed {
+        if self.place.is_some() || self.fed || self.owned {
             return 0;
         }
         let snapshot = self.before.lock().unwrap_or_else(|e| e.into_inner());
@@ -6820,7 +6850,7 @@ impl Shadow {
     /// those of one of them (each once), and a range is done with when the
     /// last submission that declared it is ([`Flights`]).
     pub(crate) fn copy_back_done(&self, ranges: &[(usize, usize)]) {
-        if self.fed {
+        if self.fed || self.owned {
             return;
         }
         #[cfg(feature = "diagnostics")]
@@ -7250,8 +7280,8 @@ impl Shadow {
     }
 
     fn update_ranges(&self, address: usize, len: usize) -> usize {
-        // In place or fed heap: nothing pulled from title memory at submission.
-        if self.place.is_some() || self.fed {
+        // In place, fed heap, or GPU-owned: nothing pulled from title memory at submission.
+        if self.place.is_some() || self.fed || self.owned {
             return 0;
         }
         let (start, end) = (self.start as usize, (self.start + self.len) as usize);
@@ -7299,7 +7329,7 @@ impl Shadow {
     /// nothing, and knows it without asking anything
     /// (`crate::watch::nothing_new`). `false` if it would have to ask.
     pub(crate) fn nothing_new(&self, address: usize, len: usize) -> bool {
-        if self.place.is_some() || self.fed {
+        if self.place.is_some() || self.fed || self.owned {
             return true;
         }
         let (start, end) = (self.start as usize, (self.start + self.len) as usize);
@@ -7339,7 +7369,7 @@ impl Shadow {
     /// with others'. Notes copied out can only be older than the copy's, so
     /// the answer can only be `false` more often.
     fn new_look(&self, from: usize, to: usize) -> Result<(usize, usize, Vec<u64>, u64), bool> {
-        if self.place.is_some() || self.fed {
+        if self.place.is_some() || self.fed || self.owned {
             return Err(true);
         }
         let (start, end) = (self.start as usize, (self.start + self.len) as usize);
@@ -7368,7 +7398,7 @@ impl Shadow {
     /// common (no pending shader writes) path.
     #[allow(dead_code)] // the lock-free ask, not wired into the sweep yet
     pub(crate) fn nothing_new_with(&self, ahead: &[(usize, usize)], address: usize, len: usize) -> bool {
-        if self.place.is_some() || self.fed {
+        if self.place.is_some() || self.fed || self.owned {
             return true;
         }
         let (start, end) = (self.start as usize, (self.start + self.len) as usize);
@@ -7995,6 +8025,8 @@ impl Shadow {
             if self.window { "placed window" } else { "placed" }
         } else if self.fed {
             "fed graphics heap"
+        } else if self.owned {
+            "gpu-owned"
         } else if self.window && self.mapped {
             "window in card memory mapped"
         } else if self.window {
@@ -8085,7 +8117,7 @@ impl Shadow {
     /// is declared written by it, and its sends are taken.
     pub(crate) fn placed_copy(&self, address: usize, bytes: &[u8]) {
         let (from, to) = self.inside(address, bytes.len());
-        if from >= to || self.place.is_some() || self.fed {
+        if from >= to || self.place.is_some() || self.fed || self.owned {
             return;
         }
         let bytes = &bytes[self.start as usize + from - address..][..to - from];
@@ -9543,6 +9575,12 @@ fn lookup_buffer(address: u64, len: u64) -> BufferHit {
     };
     if entry.shadow.is_none() {
         let len = entry.end - key.0;
+        if crate::regions::owned(key.0 as usize, len as usize)
+            && let Some(owned) = Shadow::owned_copy(key.0, len, false)
+        {
+            entry.shadow = Some(Arc::new(owned));
+            return BufferHit::Found(entry.shadow.clone());
+        }
         // Rounded up so that views ending in the buffer's last 256 bytes fit.
         // Shaders write some buffers (unordered access), so not upload memory.
         let size = len.next_multiple_of(1 << 16);
@@ -10185,6 +10223,9 @@ fn loose(address: u64, end: u64, unsized_ask: bool, any: bool) -> Option<Arc<Sha
 /// A new copy of the window `[start, start + len)` of title memory outside
 /// buffers (not yet in [`LOOSE`]).
 fn made_window(start: u64, len: u64) -> Option<Arc<Shadow>> {
+    if crate::regions::owned(start as usize, len as usize) {
+        return Shadow::owned_copy(start, len, true).map(Arc::new);
+    }
     // In the arena mirrored on the card (`crate::arena::mirror`): over the
     // mirror, as a buffer there is ([`lookup_buffer`]).
     #[cfg(windows)]
