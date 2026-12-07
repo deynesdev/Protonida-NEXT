@@ -228,9 +228,12 @@ Not repeated here because this tree already has them: retired objects dropped as
 ### Latest nightly
 
 <!-- nightly:start -->
-**Latest nightly: [2026-12-06, `c33356d`](https://github.com/deynesdev/Protonida-NEXT/releases/tag/nightly)**, built automatically from `main` after CI passed. Not tested on hardware; the tested release is the latest `vX.Y.Z`. New since the previous nightly or release:
+**Latest nightly: [2026-12-07, `3711326`](https://github.com/deynesdev/Protonida-NEXT/releases/tag/nightly)**, built automatically from `main` after CI passed. Not tested on hardware; the tested release is the latest `vX.Y.Z`. New since the previous nightly or release:
 
-- fix(launcher): default VKD3D_CONFIG=no_descriptor_heap and disable VK_NV_raw_access_chains on NVIDIA (#35, `c33356d`)
+- docs: add release notes for v0.6.0 (#36, `961a31a`)
+- feat(memory): add Fed Graphics Heap foundation (detour, HeapEvents, regions, staging) (#37, `8985a7a`)
+- Wire Fed Graphics Heap core, copy queue, and 17 heap-event detours (#38, `6673b9c`)
+- Make alias pool GPU-owned (regions::owned + Shadow::owned_copy) (#39, `3711326`)
 <!-- nightly:end -->
 
 ## Contributing
