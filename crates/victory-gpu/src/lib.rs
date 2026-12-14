@@ -271,6 +271,8 @@ mod facewatch;
 #[cfg(windows)]
 mod watch;
 #[cfg(windows)]
+mod cold_skip;
+#[cfg(windows)]
 mod texback;
 
 #[cfg(windows)]
