@@ -65,6 +65,11 @@ pub(crate) struct Shadow {
     /// after which it was last copied (0: never). Written under `copy_lock`,
     /// read lock-free by [`Shadow::nothing_new_with`].
     copied: Box<[AtomicU64]>,
+    /// With `VICTORY_COLD_SKIP=1` ([`crate::cold_skip`]): per 2 MiB chunk of
+    /// `copied`, the asking after which a walk of all of it left every page
+    /// taken and fresh (0: not known). Written and read under `copy_lock`;
+    /// empty when off.
+    cold: Box<[AtomicU64]>,
     /// Two ranges of title memory taken whole, the last one and the longest,
     /// and the asking after which each was ([`Shadow::copy_stale`]). A page
     /// a range holds in part cannot say so in `copied`. Written under
@@ -6183,6 +6188,9 @@ impl Shadow {
             len,
             copy_lock: Mutex::new(()),
             copied: (0..pages as usize).map(|_| AtomicU64::new(0)).collect(),
+            cold: (0..if crate::cold_skip::on() { crate::cold_skip::chunks(pages as usize) } else { 0 })
+                .map(|_| AtomicU64::new(0))
+                .collect(),
             ranged_seq: AtomicU64::new(0),
             ranged: [const { (AtomicUsize::new(0), AtomicUsize::new(0), AtomicU64::new(0)) }; 2],
             memo: (0..if range_memo() && len > 4096 { MEMO_SLOTS } else { 0 })
@@ -7656,7 +7664,7 @@ impl Shadow {
     fn copy_stale(&self, from: usize, to: usize, now: u64, written: &[(usize, u64)]) -> usize {
         let base = self.start as usize / PAGE;
         let _lock = self.copy_lock.lock().unwrap_or_else(|e| e.into_inner());
-        let mut writes = written.iter().peekable();
+        let mut wi = 0usize;
         // Pages the range holds in part are never noted in `copied`, and
         // were copied again at every refresh of the range, written or not:
         // of the heap's buffer views alone two ends for each of 4,400
@@ -7679,10 +7687,43 @@ impl Shadow {
         // without `copy_lock`, so stamps must be published only after their bytes land.
         let mut stamp: Vec<usize> = Vec::new();
         let last = (to - 1) / PAGE;
-        for page in from / PAGE..=last {
-            let write = match writes.peek() {
-                Some(&&(p, w)) if p == page => {
-                    writes.next();
+        let cold = !self.cold.is_empty();
+        let cold_end = base + self.copied.len();
+        // Chunks of `cold` this walk verified or unsettled: (chunk, asking or 0).
+        let mut verdicts: Vec<(usize, u64)> = Vec::new();
+        // The chunk being walked: (index, whole of it walked from its first
+        // page, every page fresh so far, the least asking they were taken at).
+        let mut chunk: Option<(usize, bool, bool, u64)> = None;
+        let mut page = from / PAGE;
+        while page <= last {
+            if cold {
+                let at = (page - base) / crate::cold_skip::CHUNK_PAGES;
+                if chunk.is_none_or(|c| c.0 != at) {
+                    if let Some((c, whole, fresh, least)) = chunk.take() {
+                        verdicts.push((c, if whole && fresh { least } else { 0 }));
+                    }
+                    let lo = base + at * crate::cold_skip::CHUNK_PAGES;
+                    let hi = (lo + crate::cold_skip::CHUNK_PAGES).min(cold_end).min(last + 1);
+                    let known = self.cold[at].load(Ordering::Relaxed);
+                    if let Some(next) = crate::cold_skip::quiet(written, wi, hi, known) {
+                        // Every page of the chunk was taken at or after
+                        // `known`, and no write of it is newer: all fresh.
+                        wi = next;
+                        if let Some((first, again)) = run.take() {
+                            runs.push(((first * PAGE).max(from), (page * PAGE).min(to), again));
+                        }
+                        page = hi;
+                        continue;
+                    }
+                    chunk = Some((at, page == lo, true, u64::MAX));
+                }
+            }
+            while wi < written.len() && written[wi].0 < page {
+                wi += 1;
+            }
+            let write = match written.get(wi) {
+                Some(&(p, w)) if p == page => {
+                    wi += 1;
                     w
                 }
                 _ => 0,
@@ -7701,6 +7742,11 @@ impl Shadow {
                 let (start, end) = (self.start as usize, (self.start + self.len) as usize);
                 if (page * PAGE).max(start) >= from && ((page + 1) * PAGE).min(end) <= to {
                     stamp.push(page - base);
+                    if let Some(c) = chunk.as_mut() {
+                        c.3 = c.3.min(now);
+                    }
+                } else if let Some(c) = chunk.as_mut() {
+                    c.2 = false;
                 }
                 // Cut where pages taken before meet pages never taken.
                 let again = taken != 0;
@@ -7714,9 +7760,25 @@ impl Shadow {
                     run = None;
                 }
                 run.get_or_insert((page, again));
-            } else if let Some((first, known)) = run.take() {
-                runs.push(((first * PAGE).max(from), (page * PAGE).min(to), known));
+            } else {
+                if let Some(c) = chunk.as_mut() {
+                    // Fresh by its own note, not only by a range taken whole.
+                    if cur != 0 && write <= cur {
+                        c.3 = c.3.min(cur);
+                    } else {
+                        c.2 = false;
+                    }
+                }
+                if let Some((first, known)) = run.take() {
+                    runs.push(((first * PAGE).max(from), (page * PAGE).min(to), known));
+                }
             }
+            page += 1;
+        }
+        if let Some((c, whole, fresh, least)) = chunk.take() {
+            // A chunk the range ends inside is whole only up to the buffer's end.
+            let ends = last + 1 == cold_end || (last + 1 - base).is_multiple_of(crate::cold_skip::CHUNK_PAGES);
+            verdicts.push((c, if whole && fresh && ends { least } else { 0 }));
         }
         // Cut to the range: next to it shaders may be writing the copy.
         if let Some((first, known)) = run {
@@ -7741,6 +7803,10 @@ impl Shadow {
         };
         for i in stamp {
             self.copied[i].store(now, Ordering::Release);
+        }
+        // After the stamps: what the walks of whole chunks left fresh.
+        for (c, v) in verdicts {
+            self.cold[c].store(v, Ordering::Relaxed);
         }
         if crate::watch::light() {
             // All of the range is in the copy as of this asking.
